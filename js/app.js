@@ -1,0 +1,947 @@
+import { db, uid } from './db.js';
+import { imageFileToCanvas, openPdf, analyzeCanvas } from './ocr.js';
+import { translate, explain, posRu, speakGemini, geminiText } from './translate.js';
+import { lookup, ready as dictReady } from './dict.js';
+import { grade, newSrs, isNew, isDue, isLearned } from './srs.js';
+
+const $app = document.getElementById('app');
+const $modal = document.getElementById('modal');
+const $toast = document.getElementById('toast');
+
+const S = {
+  view: 'library', docs: [], cards: [],
+  settings: { dir: 'de', geminiKey: '', model: 'gemini-flash-lite-latest', setSize: 150, tts: 'system', ttsModel: 'gemini-2.5-flash-preview-tts', voiceDe: '', voiceRu: '' },
+  processing: {}, reader: null, game: null, wordsQuery: ''
+};
+
+// ---------- утилиты ----------
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const shuffle = (a) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
+const pct = (v, t) => (v / t * 100).toFixed(4) + '%';
+let toastT = 0;
+function toast(msg) { $toast.textContent = msg; $toast.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $toast.classList.remove('on'), 2600); }
+const words = (n) => { const m10 = n % 10, m100 = n % 100; return n + ' ' + (m10 === 1 && m100 !== 11 ? 'слово' : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? 'слова' : 'слов'); };
+
+const I = {
+  cam: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  img: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9.5" r="1.5"/><path d="M20 15l-4.5-4.5L6 20"/></svg>',
+  pdf: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>',
+  back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
+  next: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
+  prev: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
+  chev: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#9A9DB2" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
+  tr: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h12l-3-3"/><path d="M20 16H8l3 3"/></svg>',
+  speak: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4h4l5 4V6L8 10z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>',
+  card: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M12 9v6M9 12h6"/></svg>',
+  lines: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h9"/></svg>',
+  bulb: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z"/></svg>',
+  gear: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  dots: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
+  navLib: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4z"/><path d="M20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z"/></svg>',
+  navStudy: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v12"/></svg>',
+  navWords: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>'
+};
+
+// ---------- голос ----------
+let voices = [];
+const loadVoices = () => { voices = speechSynthesis.getVoices(); };
+if ('speechSynthesis' in window) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
+function pickVoice(lang) {
+  const pref = lang.startsWith('de') ? S.settings.voiceDe : S.settings.voiceRu;
+  const same = voices.filter((x) => x.lang && x.lang.toLowerCase().startsWith(lang.slice(0, 2).toLowerCase()));
+  const rank = (v) => (/premium/i.test(v.name) ? 0 : /enhanced|verbessert|улучш|покращ/i.test(v.name) ? 1 : /siri/i.test(v.name) ? 2 : /natural|neural|google/i.test(v.name) ? 3 : 5);
+  return same.find((v) => v.name === pref) || [...same].sort((a, b) => rank(a) - rank(b))[0];
+}
+async function speak(text, lang = 'de-DE') {
+  if (!text) return;
+  if (S.settings.tts === 'gemini' && S.settings.geminiKey) {
+    try { await speakGemini(text, S.settings.geminiKey, S.settings.ttsModel, lang); return; }
+    catch (e) { console.warn(e); toast('Голос Gemini недоступен, читаю системным голосом'); }
+  }
+  return speakSystem(text, lang);
+}
+function speakSystem(text, lang = 'de-DE') {
+  if (!('speechSynthesis' in window) || !text) return Promise.resolve();
+  return new Promise((res) => {
+    const u = new SpeechSynthesisUtterance(text.replace(/[\/\\|_*#~^=+<>\[\]{}]/g, ' '));
+    u.lang = lang;
+    const v = pickVoice(lang);
+    if (v) u.voice = v;
+    u.rate = 0.95;
+    u.onend = u.onerror = () => res();
+    speechSynthesis.speak(u);
+  });
+}
+
+// ---------- данные ----------
+async function loadAll() {
+  S.docs = await db.all('docs');
+  S.cards = await db.all('cards');
+  const st = await db.kvGet('settings');
+  if (st) Object.assign(S.settings, st);
+  if (S.settings.model === 'gemini-flash-latest') S.settings.model = 'gemini-flash-lite-latest'; // быстрая модель по умолчанию
+}
+const saveSettings = () => db.kvSet('settings', S.settings);
+const topics = () => [...new Set(S.docs.map((d) => d.topic).concat(S.cards.map((c) => c.topic)))].filter(Boolean).sort((a, b) => a.localeCompare(b, 'de'));
+
+function setNoFor(topic) {
+  const inTopic = S.cards.filter((c) => c.topic === topic);
+  if (!inTopic.length) return 1;
+  const maxSet = Math.max(...inTopic.map((c) => c.set || 1));
+  const n = inTopic.filter((c) => (c.set || 1) === maxSet).length;
+  return n >= (S.settings.setSize || 150) ? maxSet + 1 : maxSet;
+}
+function sets() {
+  const map = new Map();
+  for (const c of S.cards) {
+    const key = c.topic + '|' + (c.set || 1);
+    if (!map.has(key)) map.set(key, { key, topic: c.topic, n: c.set || 1, cards: [] });
+    map.get(key).cards.push(c);
+  }
+  return [...map.values()].sort((a, b) => a.topic.localeCompare(b.topic, 'de') || a.n - b.n);
+}
+const setName = (s) => s.topic + ' ' + s.n;
+const dueCount = (cards) => cards.filter((c) => isDue(c)).length;
+
+// ---------- навигация ----------
+function go(view, params = {}) {
+  closeModal();
+  if (S.view === 'reader' && view !== 'reader') leaveReader();
+  if (S.view === 'game' && view !== 'game') stopAutoplay();
+  S.view = view;
+  Object.assign(S, params);
+  render();
+}
+function render() {
+  if (S.view === 'library') renderLibrary();
+  else if (S.view === 'reader') renderReader();
+  else if (S.view === 'study') renderStudy();
+  else if (S.view === 'words') renderWords();
+  else if (S.view === 'game') renderGame();
+  else if (S.view === 'settings') renderSettings();
+}
+const nav = (cur) => `<nav class="nav">
+  <button data-act="nav" data-v="library" ${cur === 'library' ? 'aria-current="page"' : ''}>${I.navLib}Библиотека</button>
+  <button data-act="nav" data-v="study" ${cur === 'study' ? 'aria-current="page"' : ''}>${I.navStudy}Учёба</button>
+  <button data-act="nav" data-v="words" ${cur === 'words' ? 'aria-current="page"' : ''}>${I.navWords}Словарь</button>
+</nav>`;
+
+// ---------- модальные окна ----------
+function openModal(html, cls = '') {
+  $modal.innerHTML = `<div class="overlay ${cls}" data-act="modal-bg"><div class="sheet" role="dialog" aria-modal="true"><button class="sheet-x" data-act="modal-close" aria-label="Закрыть">×</button>${cls.includes('center') ? '' : '<div class="grab"></div>'}${html}</div></div>`;
+}
+function closeModal() { $modal.innerHTML = ''; }
+
+// ============ БИБЛИОТЕКА ============
+function renderLibrary() {
+  const byTopic = new Map();
+  [...S.docs].sort((a, b) => b.created - a.created).forEach((d) => { if (!byTopic.has(d.topic)) byTopic.set(d.topic, []); byTopic.get(d.topic).push(d); });
+  const sections = [...byTopic.keys()].sort((a, b) => a.localeCompare(b, 'de')).map((t) => {
+    const docs = byTopic.get(t);
+    return `<section class="section"><div class="sh"><h2 style="display:flex;align-items:center;gap:4px">${esc(t)}<button class="icon-btn" data-act="topic-rename" data-t="${esc(t)}" aria-label="Переименовать тему" style="width:36px;height:36px;color:var(--muted)">✎</button></h2><span class="muted">${docs.length} ${docs.length === 1 ? 'документ' : docs.length < 5 ? 'документа' : 'документов'}</span></div>
+      ${docs.map((d) => {
+        const pr = S.processing[d.id];
+        const saved = S.cards.filter((c) => c.docId === d.id).length;
+        const tagCls = d.kind === 'pdf' ? 'pdf' : 'img';
+        const sub = pr ? `Распознаю: стр. ${pr.done + 1} из ${pr.total}` : `${d.pages} стр. · ${words(saved)} сохранено`;
+        return `<div style="display:flex;align-items:center"><button class="docrow" data-act="open-doc" data-id="${d.id}">
+          <div class="tag ${tagCls}">${d.kind === 'pdf' ? 'PDF' : 'IMG'}</div>
+          <div style="flex:1;min-width:0"><div style="font-size:15px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.title)}</div>
+          <div class="muted" style="margin-top:2px">${sub}</div>${pr ? `<div class="progress"><div style="width:${Math.round(((pr.done + pr.cur) / pr.total) * 100)}%"></div></div>` : ''}</div>${I.chev}</button>
+          <button class="icon-btn" data-act="doc-menu" data-id="${d.id}" aria-label="Действия с документом" style="margin-right:8px">${I.dots}</button></div>`;
+      }).join('')}</section>`;
+  }).join('');
+  $app.innerHTML = `<div class="screen">
+    <div class="head"><div class="wrap" style="gap:0">
+      <div class="headrow"><div style="flex:1"><div class="sub">Lernhelfer</div><h1>Библиотека</h1></div><button class="icon-btn" data-act="nav" data-v="settings" aria-label="Настройки">${I.gear}</button></div>
+      <button class="btn" data-act="pick" data-input="fileCamera" style="width:100%;margin-top:12px">${I.cam}Сфотографировать страницу</button>
+      <button class="btn ghost small" data-act="pick" data-input="fileAny" style="width:100%;margin-top:10px">${I.img}Скриншот, фото или PDF</button>
+    </div></div>
+    <div class="scroll"><div class="wrap">${sections || `<div class="empty">Здесь будут твои учебные материалы.<br>Сфотографируй страницу, добавь скриншот или PDF — текст распознается, и его можно будет читать с переводом.</div>`}</div></div>
+    ${nav('library')}</div>`;
+}
+
+function openImportSheet(files) {
+  const ts = topics();
+  const pdfs = files.filter((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+  const imgs = files.filter((f) => !pdfs.includes(f));
+  const what = [imgs.length ? imgs.length + ' ' + (imgs.length === 1 ? 'изображение' : imgs.length < 5 ? 'изображения' : 'изображений') : '', pdfs.length ? pdfs.length + ' PDF' : ''].filter(Boolean).join(' и ');
+  openModal(`<h3>Новый документ</h3>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <label class="f">Название<input type="text" id="impTitle" value="" placeholder="определится по тексту"></label>
+      <label class="f">Тема<select id="impTopic"><option value="__auto" selected>Определить автоматически</option>${ts.map((t) => `<option>${esc(t)}</option>`).join('')}<option value="__new">+ Новая тема…</option></select></label>
+      <label class="f" id="impNewWrap" style="display:none">Название темы<input type="text" id="impNew" placeholder="например, Elektrotechnik"></label>
+      <div class="muted">${what} · текст распознается на этом устройстве${pdfs.length + (imgs.length ? 1 : 0) > 1 ? ' · каждый PDF станет отдельным документом' : ''}</div>
+      <button class="btn" data-act="import-go">Добавить</button>
+    </div>`);
+  S._import = { pdfs, imgs };
+  const sel = document.getElementById('impTopic');
+  sel.onchange = () => { document.getElementById('impNewWrap').style.display = sel.value === '__new' ? '' : 'none'; };
+}
+
+async function importGo() {
+  const { pdfs, imgs } = S._import || { pdfs: [], imgs: [] };
+  const title = document.getElementById('impTitle').value.trim();
+  const sel = document.getElementById('impTopic').value;
+  const auto = sel === '__auto';
+  const topic = auto ? 'Новые документы' : sel === '__new' ? (document.getElementById('impNew').value.trim() || 'Без темы') : sel;
+  closeModal();
+  const jobs = [];
+  if (imgs.length) jobs.push({ files: imgs, kind: 'image', name: '' });
+  pdfs.forEach((f) => jobs.push({ files: [f], kind: 'pdf', name: f.name.replace(/\.pdf$/i, '') }));
+  for (const j of jobs) {
+    const doc = { id: uid(), title: title || j.name || 'Распознаётся…', topic, kind: j.kind, created: Date.now(), pages: 0, autoTitle: !title && !j.name, autoTopic: auto };
+    S.docs.push(doc); await db.put('docs', doc);
+    processDoc(doc, j.files, j.kind);
+  }
+  render();
+}
+
+// заголовок страницы: самый крупный короткий блок в верхней части
+function guessHeading(page) {
+  const top = page.blocks.filter((b) => b.y < page.h * 0.3 && b.text.split(/\s+/).length >= 2 && b.text.split(/\s+/).length <= 10 && /[A-Za-zÄÖÜäöü]{4}/.test(b.text));
+  let best = null;
+  for (const b of top) {
+    const ws = page.words.filter((w) => w.b === b.id && /[A-Za-zÄÖÜäöüß]{3}/.test(w.t));
+    if (!ws.length) continue;
+    const hs = ws.map((w) => w.h).sort((x, y) => x - y);
+    const size = hs[Math.floor(hs.length / 2)];
+    if (!best || size > best.size * 1.08 || (size > best.size * 0.92 && b.y < best.b.y)) best = { b, size };
+  }
+  return best ? best.b.text.replace(/^[\d.\s]+/, '').replace(/\s+/g, ' ').trim().slice(0, 70) : '';
+}
+async function autoName(doc, page) {
+  const heading = guessHeading(page);
+  if (doc.autoTitle && heading) doc.title = heading;
+  if (doc.autoTitle && doc.title === 'Распознаётся…') doc.title = 'Документ ' + new Date().toLocaleDateString('ru-RU');
+  if (doc.autoTopic) {
+    const existing = topics().filter((t) => t !== 'Новые документы');
+    const text = page.blocks.map((b) => b.text).join('\n');
+    let topic = existing.find((t) => text.toLowerCase().includes(t.toLowerCase()));
+    if (!topic && S.settings.geminiKey) {
+      try {
+        const ans = await geminiText('Это страница из учебника немецкой профессиональной подготовки (Ausbildung, информационная электроника). Назови тему (раздел), к которой она относится, 1–3 немецкими словами, например «Einbruchmeldetechnik» или «Grundlagen Elektrotechnik». ' + (existing.length ? 'Если подходит одна из уже существующих тем, верни её точно: ' + existing.join('; ') + '. ' : '') + 'Ответь только названием.\n\n' + text.slice(0, 2500), S.settings.geminiKey, S.settings.model);
+        topic = ans.split('\n')[0].replace(/["«»*.]/g, '').trim().slice(0, 40);
+      } catch (e) { console.warn(e); }
+    }
+    doc.topic = topic || heading || 'Без темы';
+  }
+  await db.put('docs', doc);
+  if (doc.autoTopic || doc.autoTitle) toast('Тема: ' + doc.topic + ' · документ: ' + doc.title + ' (можно изменить ✎ и ⋯)');
+}
+
+async function processDoc(doc, files, kind) {
+  try {
+    let total, getCanvas;
+    if (kind === 'pdf') { const pdf = await openPdf(files[0]); total = pdf.numPages; getCanvas = (i) => pdf.renderPage(i + 1); }
+    else { total = files.length; getCanvas = (i) => imageFileToCanvas(files[i]); }
+    S.processing[doc.id] = { done: 0, cur: 0, total };
+    render();
+    for (let i = 0; i < total; i++) {
+      const canvas = await getCanvas(i);
+      const r = await analyzeCanvas(canvas, (p) => { S.processing[doc.id].cur = p; if (S.view === 'library') throttleRender(); });
+      const page = { id: doc.id + ':' + (i + 1), docId: doc.id, n: i + 1, w: r.w, h: r.h, blob: r.blob, words: r.words, blocks: r.blocks };
+      await db.put('pages', page);
+      doc.pages = i + 1; await db.put('docs', doc);
+      if (i === 0 && (doc.autoTitle || doc.autoTopic)) await autoName(doc, page);
+      S.processing[doc.id] = { done: i + 1, cur: 0, total };
+      if (S.view === 'reader' && S.reader && S.reader.doc.id === doc.id) { S.reader.total = doc.pages; if (S.reader.idx === i) loadPage(i); else updateToolbar(); }
+      if (S.view === 'library') render();
+    }
+    delete S.processing[doc.id];
+    if (S.view === 'library') render();
+    toast('Готово: «' + doc.title + '» распознан');
+  } catch (e) {
+    console.error(e);
+    delete S.processing[doc.id];
+    toast('Не удалось распознать: ' + (e.message || e));
+    render();
+  }
+}
+let rt = 0;
+function throttleRender() { if (rt) return; rt = setTimeout(() => { rt = 0; if (S.view === 'library') render(); }, 400); }
+
+function docMenu(id) {
+  const d = S.docs.find((x) => x.id === id);
+  openModal(`<h3>${esc(d.title)}</h3>
+    <button class="menu-item" data-act="doc-rename" data-id="${id}"><span class="t">Переименовать</span></button>
+    <button class="menu-item" data-act="doc-move" data-id="${id}"><span class="t">Переместить в другую тему</span></button>
+    <button class="menu-item" data-act="doc-delete" data-id="${id}"><span class="t" style="color:#C2412F">Удалить документ</span><span class="s">сохранённые слова останутся</span></button>`);
+}
+
+// ============ ЧТЕНИЕ ============
+async function openDoc(id, pageIdx = 0) {
+  const doc = S.docs.find((d) => d.id === id);
+  if (!doc) return;
+  S.reader = { doc, idx: pageIdx, total: doc.pages, page: null, url: null, zoom: 1, sel: -1, info: null, popTr: false, popEx: false, exText: '', sentRu: '' };
+  go('reader');
+}
+function leaveReader() { if (S.reader && S.reader.url) URL.revokeObjectURL(S.reader.url); S.reader = null; }
+
+function renderReader() {
+  const R = S.reader;
+  $app.innerHTML = `<div class="screen reader">
+    <div class="rhead">
+      <button class="icon-btn" data-act="nav" data-v="library" aria-label="Назад в библиотеку">${I.back}</button>
+      <div class="title">${esc(R.doc.title)}</div>
+      <button class="pill" id="allBtn" data-act="tr-all">${I.tr}<span>Перевести страницу</span></button>
+    </div>
+    <div class="viewport" id="vp"><div class="page" id="pg"></div></div>
+    <div class="toolbar" id="tbar">
+      <button class="tb" data-act="page" data-d="-1" aria-label="Предыдущая страница">${I.prev}</button>
+      <div class="lbl" id="pgLbl"></div>
+      <button class="tb" data-act="page" data-d="1" aria-label="Следующая страница">${I.next}</button>
+      <div class="sep"></div>
+      <button class="tb" data-act="zoom" data-d="-1" aria-label="Уменьшить">−</button>
+      <div class="lbl" id="zLbl">100%</div>
+      <button class="tb" data-act="zoom" data-d="1" aria-label="Увеличить">+</button>
+    </div></div>`;
+  setupGestures();
+  loadPage(R.idx);
+}
+
+async function loadPage(i) {
+  const R = S.reader; if (!R) return;
+  R.idx = i; R.sel = -1; R.info = null;
+  updateToolbar();
+  const pg = document.getElementById('pg');
+  const page = await db.get('pages', R.doc.id + ':' + (i + 1));
+  if (!S.reader || S.reader !== R || R.idx !== i) return;
+  if (!page) { pg.innerHTML = `<div class="processing">Страница ${i + 1} ещё распознаётся…</div>`; pg.style.width = '100%'; return; }
+  R.page = page;
+  if (R.url) URL.revokeObjectURL(R.url);
+  R.url = URL.createObjectURL(page.blob);
+  const hs = page.words.map((w) => w.h).sort((a, b) => a - b);
+  R.fontPx = (hs[Math.floor(hs.length / 2)] || 18) * 0.82;
+  drawPage();
+  document.getElementById('vp').scrollTo(0, 0);
+}
+
+function savedForms() {
+  const set = new Set();
+  S.cards.forEach((c) => (c.forms || []).forEach((f) => set.add(f)));
+  return set;
+}
+const norm = (t) => t.toLowerCase().replace(/^[^0-9a-zäöüß]+|[^0-9a-zäöüß]+$/g, '');
+
+function drawPage() {
+  const R = S.reader, P = R.page; if (!P) return;
+  const vp = document.getElementById('vp'), pg = document.getElementById('pg');
+  const GUT = P.blocks.length ? 40 : 0;
+  const pw = vp.clientWidth * R.zoom;
+  const iw = pw - GUT, ih = iw * P.h / P.w;
+  pg.style.width = pw + 'px';
+  const forms = savedForms();
+  const open = R.open || (R.open = {});
+  const ovHtml = P.blocks.map((b, bi) => open[b.id] ? `<div class="ov" data-ov="${bi}" style="left:${pct(b.x - 3, P.w)};top:${pct(b.y - 2, P.h)};width:${pct(b.w + 6, P.w)};min-height:${pct(b.h + 4, P.h)}" lang="ru">${b.ru ? esc(b.ru) : '…'}</div>` : '').join('');
+  // кнопки-переключатели в поле справа: одна на строку (блоки, стоящие рядом по высоте, — например ячейки строки таблицы)
+  const groups = [];
+  P.blocks.map((b, bi) => ({ b, bi })).sort((p, q) => p.b.y - q.b.y).forEach((it) => {
+    const g = groups[groups.length - 1];
+    if (g && it.b.y < g.y1 - 6) { g.items.push(it); g.y1 = Math.max(g.y1, it.b.y + it.b.h); }
+    else groups.push({ y: it.b.y, y1: it.b.y + it.b.h, items: [it] });
+  });
+  R.groups = groups;
+  let lastY = -100;
+  const tgHtml = groups.map((g, gi) => {
+    const y = g.y / P.h * ih;
+    const top = Math.max(y, lastY + 30); lastY = top;
+    const on = g.items.every((it) => open[it.b.id]);
+    const loading = g.items.some((it) => R.loading && R.loading[it.b.id]);
+    return `<button class="tg ${loading ? 'loading' : ''}" data-act="tg" data-g="${gi}" data-on="${on}" aria-label="Перевести этот блок" style="left:${iw + 5}px;top:${top}px">${I.tr}</button>`;
+  }).join('');
+  const wordsHtml = P.words.map((w, wi) => `<button class="hw" data-act="w" data-i="${wi}" data-saved="${forms.has(norm(w.full || w.t))}" data-sel="${R.sel === wi}" aria-label="${esc(w.t)}" style="left:${pct(w.x - 1, P.w)};top:${pct(w.y - 1, P.h)};width:${pct(w.w + 2, P.w)};height:${pct(w.h + 3, P.h)}"></button>`).join('');
+  pg.innerHTML = `<div class="pgi" id="pgi" style="position:relative;width:${iw}px;font-size:${(R.fontPx * iw / P.w).toFixed(2)}px"><img src="${R.url}" alt="Страница ${R.idx + 1}" draggable="false">${wordsHtml}${ovHtml}<div id="popHost"></div></div>${tgHtml}`;
+  fitOverlays();
+  drawPop();
+  const all = P.blocks.length && P.blocks.every((b) => open[b.id]);
+  const ab = document.getElementById('allBtn');
+  ab.dataset.on = all; ab.querySelector('span').textContent = all ? 'Оригинал' : 'Перевести страницу';
+}
+function fitOverlays() {
+  document.querySelectorAll('.ov').forEach((el) => {
+    const want = el.offsetHeight; el.style.height = el.style.minHeight; el.style.minHeight = '';
+    let fs = 1; el.style.fontSize = '1em';
+    for (let k = 0; k < 12 && el.scrollHeight > el.clientHeight + 1 && fs > 0.55; k++) { fs -= 0.05; el.style.fontSize = fs + 'em'; }
+    if (el.scrollHeight > el.clientHeight + 1) { el.style.height = 'auto'; }
+    void want;
+  });
+}
+function updateToolbar() {
+  const R = S.reader; if (!R) return;
+  const l = document.getElementById('pgLbl'); if (!l) return;
+  l.textContent = 'стр. ' + (R.idx + 1) + (R.total ? ' / ' + R.total : '');
+  const [p, n] = document.querySelectorAll('[data-act="page"]');
+  p.disabled = R.idx <= 0; n.disabled = R.idx >= R.total - 1;
+  document.getElementById('zLbl').textContent = Math.round(R.zoom * 100) + '%';
+}
+function goPage(d) {
+  const R = S.reader; const i = R.idx + d;
+  if (i < 0 || i >= R.total) return;
+  R.open = {}; loadPage(i);
+}
+function zoomTo(z, cx, cy) {
+  const R = S.reader; if (!R || !R.page) return;
+  const vp = document.getElementById('vp');
+  z = Math.max(0.5, Math.min(4, z));
+  const old = R.zoom; if (Math.abs(z - old) < 0.001) return;
+  const px = (cx ?? vp.clientWidth / 2), py = (cy ?? vp.clientHeight / 2);
+  const ax = (vp.scrollLeft + px) / old, ay = (vp.scrollTop + py) / old;
+  R.zoom = z;
+  drawPage();
+  vp.scrollLeft = ax * z - px; vp.scrollTop = ay * z - py;
+  updateToolbar();
+}
+
+function setupGestures() {
+  const vp = document.getElementById('vp');
+  const pts = new Map();
+  let pinch = null, swipe = null;
+  vp.addEventListener('pointerdown', (e) => {
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      const r = vp.getBoundingClientRect();
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: S.reader.zoom, cx: (a.x + b.x) / 2 - r.left, cy: (a.y + b.y) / 2 - r.top };
+      swipe = null;
+    } else if (pts.size === 1) swipe = { x: e.clientX, y: e.clientY, t: Date.now() };
+  });
+  vp.addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      zoomTo(pinch.z * d / pinch.d, pinch.cx, pinch.cy);
+      e.preventDefault();
+    }
+  }, { passive: false });
+  const up = (e) => {
+    pts.delete(e.pointerId);
+    if (pts.size < 2) pinch = null;
+    if (swipe && pts.size === 0) {
+      const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+      if (S.reader && S.reader.zoom <= 1.02 && Math.abs(dx) > 90 && Math.abs(dy) < 70 && Date.now() - swipe.t < 700) { S._swiped = Date.now(); goPage(dx < 0 ? 1 : -1); }
+      swipe = null;
+    }
+  };
+  vp.addEventListener('pointerup', up); vp.addEventListener('pointercancel', up);
+  vp.addEventListener('wheel', (e) => { if (e.ctrlKey) { e.preventDefault(); const r = vp.getBoundingClientRect(); zoomTo(S.reader.zoom * (e.deltaY < 0 ? 1.1 : 0.9), e.clientX - r.left, e.clientY - r.top); } }, { passive: false });
+  // жесты Safari на iOS (pinch)
+  let gz = 1;
+  vp.addEventListener('gesturestart', (e) => { e.preventDefault(); gz = S.reader.zoom; });
+  vp.addEventListener('gesturechange', (e) => { e.preventDefault(); zoomTo(gz * e.scale); });
+  window.onresize = () => { if (S.view === 'reader') drawPage(); };
+}
+
+async function toggleGroup(gi) {
+  const R = S.reader, P = R.page, g = R.groups[gi]; if (!g) return;
+  const on = !g.items.every((it) => R.open[it.b.id]);
+  g.items.forEach((it) => { R.open[it.b.id] = on; });
+  if (!on) return drawPage();
+  const todo = g.items.map((it) => it.b).filter((b) => !b.ru);
+  R.loading = R.loading || {}; todo.forEach((b) => { R.loading[b.id] = true; });
+  drawPage();
+  let fail = false;
+  await Promise.all(todo.map(async (b) => { try { b.ru = (await translate(b.text)).tr; } catch (e) { fail = true; R.open[b.id] = false; } delete R.loading[b.id]; }));
+  if (fail) toast('Нет перевода: проверь интернет');
+  if (todo.length) db.put('pages', P);
+  if (S.reader === R && R.page === P) drawPage();
+}
+async function translateAll() {
+  const R = S.reader, P = R.page; if (!P) return;
+  const all = P.blocks.every((b) => R.open[b.id]);
+  if (all) { R.open = {}; drawPage(); return; }
+  P.blocks.forEach((b) => { R.open[b.id] = true; });
+  drawPage();
+  const todo = P.blocks.filter((b) => !b.ru);
+  let k = 0;
+  const worker = async () => { while (k < todo.length) { const b = todo[k++]; try { b.ru = (await translate(b.text)).tr; } catch (e) { b.ru = ''; } if (S.reader === R && R.page === P) drawPage(); } };
+  await Promise.all([worker(), worker(), worker()]);
+  db.put('pages', P);
+}
+
+// предложение, в котором стоит слово
+function sentenceOf(P, w) {
+  const b = P.blocks.find((x) => x.id === w.b);
+  if (!b) return w.full || w.t;
+  const parts = b.text.match(/[^.!?]+[.!?]*(?:\s+|$)/g) || [b.text];
+  const target = (w.full || w.t).replace(/-$/, '');
+  return (parts.find((p) => p.includes(target)) || parts.find((p) => p.includes(w.t)) || b.text).trim();
+}
+
+async function pickWord(i) {
+  const R = S.reader;
+  if (S._swiped && Date.now() - S._swiped < 400) return;
+  if (R.sel === i) { R.sel = -1; drawPage(); return; }
+  R.sel = i; R.info = null; R.popTr = false; R.popEx = false; R.exText = ''; R.sentRu = '';
+  drawPage();
+  const w = R.page.words[i];
+  const raw = (w.full || w.t).replace(/[„“"»«]/g, '');
+  const lk = await lookup(raw);
+  const base = lk.isNoun ? lk.lemma : lk.word;
+  let tr = { tr: '', dict: [] };
+  try { tr = await translate(base, { dict: true }); } catch (e) { tr = { tr: '—', dict: [], err: true }; }
+  if (R.sel !== i || S.reader !== R) return;
+  R.info = { lk, tr, sentence: sentenceOf(R.page, w), raw };
+  drawPop();
+}
+
+function drawPop() {
+  const host = document.getElementById('popHost'); if (!host) return;
+  const R = S.reader, P = R.page;
+  if (R.sel < 0) { host.innerHTML = ''; return; }
+  const w = P.words[R.sel], info = R.info;
+  const below = w.y < P.h * 0.5;
+  const head = info ? ((info.lk.article ? info.lk.article + ' ' : '') + (info.lk.isNoun ? info.lk.lemma : info.lk.word)) : esc(w.full || w.t);
+  const ru = info ? (info.lk.abbr ? info.lk.abbr.ru : info.tr.tr) : 'перевожу…';
+  const savedW = info && findWordCard(info);
+  const savedS = info && S.cards.find((c) => c.type === 'sentence' && c.de === info.sentence);
+  host.innerHTML = `<div class="pop" style="left:min(${pct(w.x, P.w)}, calc(100% - 298px));top:${below ? pct(w.y + w.h + 6, P.h) : pct(w.y - 6, P.h)};${below ? '' : 'transform:translateY(-100%);'}" lang="ru">
+    <div class="ph"><b lang="de">${esc(head)}</b><span>${esc(ru)}</span></div>
+    ${R.popTr ? `<div class="box">${R.sentRu ? esc(R.sentRu) : 'перевожу…'}</div>` : ''}
+    ${R.popEx ? `<div class="box ex" style="white-space:pre-line">${R.exText ? esc(R.exText).replace(/^(Смысл|Слово):/gm, '<b>$1:</b>') : 'думаю…'}</div>` : ''}
+    <div style="padding-top:4px">
+      <button class="pa" data-act="pop-saveword" ${info ? '' : 'disabled'}>${I.card}${savedW ? 'Слово сохранено ✓' : 'Сохранить слово как карточку'}</button>
+      <button class="pa" data-act="pop-savesent" ${info ? '' : 'disabled'}>${I.lines}${savedS ? 'Предложение сохранено ✓' : 'Сохранить предложение'}</button>
+      <button class="pa" data-act="pop-tr">${I.tr}Перевести предложение</button>
+      <button class="pa" data-act="pop-ex">${I.bulb}Объяснить проще</button>
+      <div style="display:flex;gap:4px;border-top:1px solid var(--dark2);margin-top:4px;padding-top:4px">
+        <button class="pa c" data-act="pop-speak">${I.speak}Озвучить</button>
+        <button class="pa c" data-act="pop-more" ${info ? '' : 'disabled'}>Подробнее</button>
+        <button class="pa c" data-act="pop-close" aria-label="Закрыть меню" style="width:44px;flex:none;font-size:18px">×</button>
+      </div></div></div>`;
+}
+function findWordCard(info) {
+  const lemma = (info.lk.isNoun ? info.lk.lemma : info.lk.word).toLowerCase();
+  return S.cards.find((c) => c.type === 'word' && c.lemma && c.lemma.toLowerCase() === lemma);
+}
+
+async function saveWord() {
+  const R = S.reader, info = R.info; if (!info) return;
+  const ex = findWordCard(info);
+  if (ex) { await db.del('cards', ex.id); S.cards = S.cards.filter((c) => c !== ex); toast('Карточка удалена'); drawPage(); return; }
+  const lk = info.lk;
+  const lemma = lk.isNoun ? lk.lemma : lk.word;
+  const card = {
+    id: uid(), type: 'word', lemma, article: lk.article, plural: lk.plural,
+    de: (lk.article ? lk.article + ' ' : '') + lemma,
+    ru: lk.abbr ? lk.abbr.ru : info.tr.tr,
+    alt: (info.tr.dict || []).flatMap((d) => d.terms).filter((t) => t && t !== info.tr.tr).slice(0, 4),
+    pos: (info.tr.dict && info.tr.dict[0]) ? posRu(info.tr.dict[0].pos) : (lk.isNoun ? 'существительное' : ''),
+    parts: lk.parts.map((p) => p.text), abbr: lk.abbr ? lk.abbr.full : '',
+    sentence: info.sentence, forms: [...new Set([norm(info.raw), norm(lemma), lk.plural ? norm(lk.plural) : ''])].filter(Boolean),
+    docId: R.doc.id, pageN: R.idx + 1, topic: R.doc.topic, set: setNoFor(R.doc.topic), created: Date.now(), srs: newSrs()
+  };
+  S.cards.push(card); await db.put('cards', card);
+  toast('Сохранено в «' + card.topic + ' ' + card.set + '»');
+  drawPage();
+}
+async function saveSentence() {
+  const R = S.reader, info = R.info; if (!info) return;
+  const ex = S.cards.find((c) => c.type === 'sentence' && c.de === info.sentence);
+  if (ex) { await db.del('cards', ex.id); S.cards = S.cards.filter((c) => c !== ex); toast('Предложение удалено из карточек'); drawPop(); return; }
+  let ru = R.sentRu;
+  if (!ru) { try { ru = (await translate(info.sentence)).tr; } catch (e) { toast('Нет перевода: проверь интернет'); return; } }
+  const card = { id: uid(), type: 'sentence', de: info.sentence, ru, forms: [], sentence: info.sentence, docId: R.doc.id, pageN: R.idx + 1, topic: R.doc.topic, set: setNoFor(R.doc.topic), created: Date.now(), srs: newSrs() };
+  S.cards.push(card); await db.put('cards', card);
+  toast('Предложение сохранено'); drawPop();
+}
+async function popTranslate() {
+  const R = S.reader; R.popTr = !R.popTr; drawPop();
+  if (R.popTr && !R.sentRu) {
+    const s = R.info ? R.info.sentence : sentenceOf(R.page, R.page.words[R.sel]);
+    try { R.sentRu = (await translate(s)).tr; } catch (e) { R.sentRu = 'Нет перевода: проверь интернет'; }
+    drawPop();
+  }
+}
+async function popExplain() {
+  const R = S.reader; R.popEx = !R.popEx; drawPop();
+  if (R.popEx && !R.exText) {
+    const s = R.info ? R.info.sentence : sentenceOf(R.page, R.page.words[R.sel]);
+    if (!S.settings.geminiKey) { R.exText = 'Нужен бесплатный ключ Gemini: Библиотека → ⚙︎ Настройки.'; drawPop(); return; }
+    const word = R.info ? (R.info.lk.isNoun ? R.info.lk.lemma : R.info.lk.word) : (R.page.words[R.sel].full || R.page.words[R.sel].t);
+    try { R.exText = await explain(s, word, S.settings.geminiKey, S.settings.model); } catch (e) { R.exText = 'Не получилось: ' + e.message; }
+    drawPop();
+  }
+}
+function wordSheet() {
+  const R = S.reader, info = R.info; if (!info) return;
+  const lk = info.lk;
+  const head = (lk.article ? lk.article + ' ' : '') + (lk.isNoun ? lk.lemma : lk.word);
+  const saved = findWordCard(info);
+  const dict = (info.tr.dict || []).map((d) => `<div style="margin-top:6px"><span class="muted">${esc(posRu(d.pos))}:</span> ${esc(d.terms.join(', '))}</div>`).join('');
+  openModal(`<div class="wordsheet" lang="ru">
+    <div style="display:flex;align-items:flex-start;gap:8px"><div style="flex:1;min-width:0">
+      <div class="kind">${esc([lk.abbr ? 'сокращение' : '', lk.isNoun ? 'существительное' : '', lk.parts.length > 1 ? 'составное' : ''].filter(Boolean).join(' · ') || 'слово')}</div>
+      <div class="head" lang="de">${esc(head)}</div></div>
+      <button class="icon-btn" data-act="say" data-t="${esc(lk.isNoun ? (lk.article + ' ' + lk.lemma) : lk.word)}" aria-label="Озвучить" style="background:var(--accent-soft);color:var(--accent-ink)">${I.speak}</button></div>
+    ${lk.plural ? `<div class="muted" style="margin-top:4px">мн. ч.: die ${esc(lk.plural)}</div>` : ''}
+    <div style="font-size:18px;font-weight:500;margin-top:10px">${esc(lk.abbr ? lk.abbr.ru : info.tr.tr)}</div>
+    ${lk.abbr ? `<div class="infobox">Полностью: <b lang="de">${esc(lk.abbr.full)}</b></div>` : ''}
+    ${lk.parts.length > 1 ? `<div class="chips">${lk.parts.map((p) => `<span class="chip ${p.known ? '' : 'unk'}" lang="de">${esc(p.text)}</span>`).join('<span class="muted" style="align-self:center">+</span>')}</div>` : ''}
+    ${dict ? `<div class="infobox">${dict}</div>` : ''}
+    <div class="infobox" lang="de"><span class="muted" lang="ru">В тексте:</span> ${esc(info.sentence)}</div>
+    <button class="btn" data-act="pop-saveword" style="width:100%;margin-top:14px">${saved ? 'Сохранено в набор ✓' : 'Сохранить карточку'}</button>
+  </div>`, 'side');
+}
+
+// ============ УЧЁБА ============
+function ring(p) {
+  const C = 163.4;
+  return `<svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="26" fill="none" stroke="#E2F2D8" stroke-width="7"/><circle cx="32" cy="32" r="26" fill="none" stroke="#5BAE2E" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(C * p / 100).toFixed(1)} ${C}" transform="rotate(-90 32 32)"/></svg>`;
+}
+function renderStudy() {
+  const ss = sets();
+  const de = S.settings.dir === 'de';
+  $app.innerHTML = `<div class="screen">
+    <div class="head"><div class="wrap" style="gap:0"><h1>Учёба</h1>
+      <button class="dirbtn" data-act="dir"><span>${de ? 'Deutsch' : 'Русский'}</span>${I.tr}<span>${de ? 'Русский' : 'Deutsch'}</span></button>
+      <div class="muted" style="text-align:center;margin-top:6px">Показывать слово на этом языке и спрашивать перевод</div></div></div>
+    <div class="scroll"><div class="wrap" style="gap:10px">
+      ${ss.length ? ss.map((s) => {
+        const learned = s.cards.filter(isLearned).length, due = dueCount(s.cards), p = Math.round(learned / s.cards.length * 100);
+        return `<button class="setbtn" data-act="set" data-k="${esc(s.key)}"><div style="flex:1;min-width:0"><div class="muted">${words(s.cards.length)}</div><div style="font-size:17px;font-weight:600;margin-top:2px">${esc(setName(s))}</div></div>
+          <div class="ring">${ring(p)}<div class="pct">${p}%</div>${due ? `<div class="badge">${due}</div>` : ''}</div></button>`;
+      }).join('') : `<div class="empty">Пока нет сохранённых слов.<br>Открой документ в Библиотеке, нажми на слово и выбери «Сохранить слово как карточку».</div>`}
+      ${ss.length ? `<button class="btn dark" data-act="exam-pick" style="margin-top:4px">Режим экзамена</button>` : ''}
+    </div></div>${nav('study')}</div>`;
+}
+function setMenu(key) {
+  const s = sets().find((x) => x.key === key); if (!s) return;
+  const nNew = s.cards.filter(isNew).length, nDue = dueCount(s.cards), nL = s.cards.filter(isLearned).length;
+  openModal(`<div class="muted" style="margin-bottom:4px">${esc(setName(s))}</div>
+    <button class="menu-item" data-act="play" data-m="learn" data-k="${esc(key)}"><span style="color:#5BAE2E;font-size:22px">▶</span><span><span class="t" style="display:block">Учить</span><span class="s">${words(nNew)} новых</span></span></button>
+    <button class="menu-item" data-act="play" data-m="review" data-k="${esc(key)}"><span style="color:#E29A1F;font-size:22px">↻</span><span><span class="t" style="display:block">Повторить</span><span class="s">${nDue ? 'сегодня ' + words(nDue) : 'на сегодня всё повторено'}</span></span></button>
+    <button class="menu-item" data-act="play" data-m="check" data-k="${esc(key)}"><span style="color:#D4B41C;font-size:22px">✓</span><span><span class="t" style="display:block">Проверить выученные</span><span class="s">${words(nL)}</span></span></button>
+    <button class="menu-item" data-act="play" data-m="list" data-k="${esc(key)}"><span style="font-size:22px">☰</span><span class="t">Обзор слов</span></button>
+    <button class="menu-item" data-act="games" data-k="${esc(key)}"><span style="color:#5B6BD6;font-size:22px">◆</span><span class="t">Одной игрой</span></button>
+    <button class="menu-item" data-act="play" data-m="auto" data-k="${esc(key)}"><span style="font-size:22px">♪</span><span><span class="t" style="display:block">Автопроигрывание</span><span class="s">слово, пауза, перевод — для дороги</span></span></button>`, 'center');
+}
+function gamesMenu(key) {
+  openModal(`<div class="muted" style="margin-bottom:4px">Одной игрой</div>
+    <button class="menu-item" data-act="play" data-m="pairs" data-k="${esc(key)}"><span class="t">Создай пару</span></button>
+    <button class="menu-item" data-act="play" data-m="guess" data-k="${esc(key)}"><span class="t">Догадайся</span></button>
+    <button class="menu-item" data-act="play" data-m="recall" data-k="${esc(key)}"><span class="t">Вспомни</span></button>
+    <button class="menu-item" data-act="play" data-m="artikel" data-k="${esc(key)}"><span class="t">der / die / das</span></button>
+    <button class="menu-item" data-act="set" data-k="${esc(key)}"><span class="s">← Назад</span></button>`, 'center');
+}
+function examPick() {
+  const ss = sets();
+  openModal(`<h3>Режим экзамена</h3><div class="muted" style="margin-bottom:8px">Выбери наборы: проверка без подсказок, в конце — результат и список ошибок.</div>
+    ${ss.map((s) => `<label class="menu-item" style="cursor:pointer"><input type="checkbox" class="exs" value="${esc(s.key)}" checked style="width:22px;height:22px"><span class="t">${esc(setName(s))}</span><span class="s" style="margin-left:auto">${s.cards.length}</span></label>`).join('')}
+    <button class="btn" data-act="exam-go" style="width:100%;margin-top:12px">Начать</button>`, 'center');
+}
+
+const front = (c) => (S.settings.dir === 'de' ? c.de : c.ru);
+const backOf = (c) => (S.settings.dir === 'de' ? c.ru : c.de);
+
+function play(mode, key, cardsOverride) {
+  const s = key ? sets().find((x) => x.key === key) : null;
+  let pool = cardsOverride || (s ? s.cards : []);
+  const title = s ? setName(s) : 'Экзамен';
+  let q;
+  if (mode === 'learn') q = pool.filter(isNew).slice(0, 15);
+  else if (mode === 'review') q = shuffle(pool.filter((c) => isDue(c)));
+  else if (mode === 'check') q = shuffle(pool.filter(isLearned)).slice(0, 25);
+  else if (mode === 'recall') q = shuffle(pool).slice(0, 20);
+  else if (mode === 'artikel') q = shuffle(pool.filter((c) => c.article)).slice(0, 20);
+  else if (mode === 'pairs') q = shuffle(pool.filter((c) => c.type === 'word')).slice(0, 25);
+  else if (mode === 'guess' || mode === 'exam') q = shuffle(pool).slice(0, mode === 'exam' ? 40 : 20);
+  else q = pool;
+  if (mode !== 'list' && !q.length) { toast(mode === 'review' ? 'На сегодня всё повторено' : mode === 'learn' ? 'Новых слов нет' : mode === 'artikel' ? 'В наборе нет существительных с артиклем' : 'Здесь пока нечего тренировать'); return; }
+  if (mode === 'pairs' && q.length < 2) { toast('Для игры нужно хотя бы 2 слова'); return; }
+  S.game = { mode, key, title, q, i: 0, pool, flipped: false, errors: [], right: 0, round: null, answered: null };
+  if (mode === 'pairs') newPairsRound();
+  go('game');
+  if (mode === 'auto') runAutoplay();
+}
+
+async function applyGrade(card, g) {
+  card.srs = grade(card.srs, g);
+  await db.put('cards', card);
+}
+
+function renderGame() {
+  const G = S.game;
+  const total = G.mode === 'pairs' ? G.q.length : G.q.length;
+  const done = G.mode === 'pairs' ? (G.doneCount || 0) : G.i;
+  const titles = { learn: 'Учить', review: 'Повторить', check: 'Проверить выученные', list: 'Обзор слов', pairs: 'Создай пару', guess: 'Догадайся', recall: 'Вспомни', artikel: 'der / die / das', exam: 'Экзамен', auto: 'Автопроигрывание' };
+  const top = `<div class="rhead"><button class="icon-btn" data-act="game-exit" aria-label="Назад">${I.back}</button><div class="title">${titles[G.mode]} · ${esc(G.title)}</div>${G.mode !== 'list' ? `<div class="muted" style="padding-right:8px">${Math.min(done, total)} / ${total}</div>` : ''}</div>
+    ${G.mode !== 'list' ? `<div class="gbar"><div style="width:${total ? done / total * 100 : 0}%"></div></div>` : ''}`;
+  let body = '';
+  if (G.mode === 'list') {
+    body = `<div class="scroll"><div class="wrap"><div class="section wordlist">${G.pool.map((c) => {
+      const lv = Math.min(1, (c.srs?.interval || 0) / 21);
+      return `<div class="wl"><span class="bar"><i style="height:${lv * 100}%"></i></span><div style="flex:1;min-width:0"><div lang="de" style="font-weight:500">${esc(c.de)}</div><div class="muted">${esc(c.ru)}</div></div><button class="icon-btn" data-act="say" data-t="${esc(c.de)}" aria-label="Озвучить">${I.speak}</button></div>`;
+    }).join('')}</div></div></div>`;
+  } else if (G.i >= G.q.length && G.mode !== 'pairs' || G.mode === 'pairs' && G.finished) {
+    const wrong = G.errors;
+    body = `<div class="flash"><div class="flashcard"><div class="big">${G.mode === 'exam' ? Math.round(G.right / G.q.length * 100) + '%' : 'Готово!'}</div>
+      <div class="small">${G.mode === 'exam' || G.mode === 'guess' || G.mode === 'artikel' ? 'Правильно: ' + G.right + ' из ' + G.q.length : 'Пройдено: ' + words(G.q.length)}</div>
+      ${wrong.length ? `<div style="text-align:left;width:100%;margin-top:8px"><div class="muted">Ошибки:</div>${wrong.map((c) => `<div style="margin-top:4px"><b lang="de">${esc(c.de)}</b> — ${esc(c.ru)}</div>`).join('')}</div>` : ''}
+      </div><button class="btn" data-act="game-exit" style="min-width:200px">Готово</button></div>`;
+  } else if (G.mode === 'learn' || G.mode === 'review' || G.mode === 'check' || G.mode === 'recall') {
+    const c = G.q[G.i];
+    body = `<div class="flash"><button class="flashcard" data-act="flip">
+      <div class="big" lang="${S.settings.dir === 'de' ? 'de' : 'ru'}">${esc(front(c))}</div>
+      ${G.flipped ? `<div style="font-size:20px;font-weight:500" lang="${S.settings.dir === 'de' ? 'ru' : 'de'}">${esc(backOf(c))}</div>${c.plural ? `<div class="small" lang="de">мн. ч.: die ${esc(c.plural)}</div>` : ''}${c.type === 'word' && c.sentence ? `<div class="small" lang="de" style="font-style:italic">${esc(c.sentence)}</div>` : ''}` : '<div class="small">нажми, чтобы перевернуть</div>'}
+    </button>
+    <button class="icon-btn" data-act="say" data-t="${esc(c.de)}" aria-label="Озвучить по-немецки" style="background:#fff">${I.speak}</button>
+    ${G.flipped ? `<div class="grades"><button class="g0" data-act="g" data-g="0">Не помню</button><button class="g1" data-act="g" data-g="1">Трудно</button><button class="g2" data-act="g" data-g="2">Помню</button><button class="g3" data-act="g" data-g="3">Легко</button></div>` : `<button class="btn" data-act="flip" style="min-width:220px">Показать ответ</button>`}</div>`;
+  } else if (G.mode === 'guess' || G.mode === 'exam') {
+    const c = G.q[G.i];
+    if (!G.opts) {
+      const others = shuffle(G.pool.filter((x) => x.id !== c.id && backOf(x) !== backOf(c))).slice(0, 3);
+      G.opts = shuffle([c, ...others]);
+    }
+    body = `<div class="flash"><div class="flashcard" style="min-height:160px"><div class="big">${esc(front(c))}</div></div>
+      <div class="options">${G.opts.map((o) => {
+        const st = G.answered ? (o.id === c.id ? 'ok' : (G.answered === o.id ? 'bad' : '')) : '';
+        return `<button data-act="opt" data-id="${o.id}" data-st="${st}" ${G.answered ? 'disabled' : ''}>${esc(backOf(o))}</button>`;
+      }).join('')}</div>
+      ${G.answered ? `<button class="btn" data-act="next" style="min-width:220px">Дальше</button>` : ''}</div>`;
+  } else if (G.mode === 'artikel') {
+    const c = G.q[G.i];
+    const bare = c.lemma || c.de.replace(/^(der|die|das)\s+/, '');
+    body = `<div class="flash"><div class="flashcard" style="min-height:160px"><div class="big" lang="de">___ ${esc(bare)}</div><div class="small">${esc(c.ru)}</div></div>
+      <div class="grades" style="grid-template-columns:repeat(3,minmax(0,1fr))">${['der', 'die', 'das'].map((a) => {
+        const st = G.answered ? (a === c.article ? 'g2' : (G.answered === a ? 'g0' : '')) : 'g3';
+        return `<button class="${st}" data-act="art" data-a="${a}" ${G.answered ? 'disabled' : ''} style="font-size:20px">${a}</button>`;
+      }).join('')}</div>
+      ${G.answered ? `<button class="btn" data-act="next" style="min-width:220px">Дальше</button>` : ''}</div>`;
+  } else if (G.mode === 'pairs') {
+    const R = G.round;
+    body = `<div class="pairs">${R.cells.map((cell, k) => `<button class="pc" data-act="pc" data-k="${k}" data-st="${cell.st}" lang="${cell.side === 'de' ? 'de' : 'ru'}">${esc(cell.text)}</button>`).join('')}</div>`;
+  } else if (G.mode === 'auto') {
+    const c = G.q[G.i];
+    body = `<div class="flash"><div class="flashcard"><div class="big" lang="de">${esc(c.de)}</div><div style="font-size:20px">${G.showRu ? esc(c.ru) : '&nbsp;'}</div></div>
+      <button class="btn dark" data-act="game-exit" style="min-width:200px">Стоп</button></div>`;
+  }
+  $app.innerHTML = `<div class="screen game">${top}${body}</div>`;
+}
+
+function newPairsRound() {
+  const G = S.game;
+  const start = G.roundStart || 0;
+  const batch = G.q.slice(start, start + 5);
+  if (!batch.length) { G.finished = true; return; }
+  const left = batch.map((c) => ({ id: c.id, side: 'de', text: c.de }));
+  const right = shuffle(batch.map((c) => ({ id: c.id, side: 'ru', text: c.ru })));
+  const cells = [];
+  left.forEach((l, k) => { cells.push({ ...l, st: '' }); cells.push({ ...right[k], st: '' }); });
+  G.round = { cells, sel: -1, bad: {}, ok: 0, size: batch.length };
+  G.roundStart = start + 5;
+}
+async function tapPair(k) {
+  const G = S.game, R = G.round, cell = R.cells[k];
+  if (cell.st === 'ok') return;
+  R.cells.forEach((c) => { if (c.st === 'bad') c.st = ''; });
+  if (R.sel < 0 || R.cells[R.sel].side === cell.side) { if (R.sel >= 0) R.cells[R.sel].st = ''; R.sel = k; cell.st = 'sel'; renderGame(); return; }
+  const other = R.cells[R.sel];
+  if (other.id === cell.id) {
+    other.st = cell.st = 'ok'; R.ok++; G.doneCount = (G.doneCount || 0) + 1;
+    const card = G.q.find((c) => c.id === cell.id);
+    if (!R.bad[cell.id]) { G.right++; await applyGrade(card, 2); } else { await applyGrade(card, 0); if (!G.errors.includes(card)) G.errors.push(card); }
+  } else {
+    other.st = cell.st = 'bad'; R.bad[other.id] = R.bad[cell.id] = true;
+  }
+  R.sel = -1;
+  renderGame();
+  if (R.ok === R.size) setTimeout(() => { newPairsRound(); renderGame(); }, 500);
+}
+
+let autoStop = false;
+async function runAutoplay() {
+  autoStop = false;
+  const G = S.game;
+  while (!autoStop && S.game === G) {
+    if (G.i >= G.q.length) G.i = 0;
+    const c = G.q[G.i]; G.showRu = false; renderGame();
+    await speak(c.de, 'de-DE'); if (autoStop) break;
+    await new Promise((r) => setTimeout(r, 1500)); if (autoStop) break;
+    G.showRu = true; renderGame();
+    await speak(c.ru, 'ru-RU'); if (autoStop) break;
+    await new Promise((r) => setTimeout(r, 1800));
+    G.i++;
+  }
+}
+function stopAutoplay() { autoStop = true; if ('speechSynthesis' in window) speechSynthesis.cancel(); }
+
+// ============ СЛОВАРЬ ============
+function renderWords() {
+  const q = S.wordsQuery.trim().toLowerCase();
+  const list = [...S.cards].sort((a, b) => b.created - a.created).filter((c) => !q || c.de.toLowerCase().includes(q) || (c.ru || '').toLowerCase().includes(q));
+  $app.innerHTML = `<div class="screen">
+    <div class="head"><div class="wrap" style="gap:10px"><h1>Словарь</h1><input type="search" id="wq" placeholder="Поиск по-немецки или по-русски" value="${esc(S.wordsQuery)}"></div></div>
+    <div class="scroll"><div class="wrap">${list.length ? `<div class="section wordlist">${list.map((c) => `<button class="wl" data-act="card" data-id="${c.id}"><div style="flex:1;min-width:0"><div lang="de" style="font-weight:500">${esc(c.de)}</div><div class="muted">${esc(c.ru)} · ${esc(c.topic)} ${c.set}</div></div>${I.chev}</button>`).join('')}</div>` : `<div class="empty">${q ? 'Ничего не найдено' : 'Сохранённые слова и предложения появятся здесь.'}</div>`}</div></div>
+    ${nav('words')}</div>`;
+  const inp = document.getElementById('wq');
+  inp.oninput = () => { S.wordsQuery = inp.value; const pos = inp.selectionStart; renderWords(); const n = document.getElementById('wq'); n.focus(); n.setSelectionRange(pos, pos); };
+}
+function cardSheet(id) {
+  const c = S.cards.find((x) => x.id === id); if (!c) return;
+  const doc = S.docs.find((d) => d.id === c.docId);
+  openModal(`<div class="wordsheet" lang="ru"><div style="display:flex;gap:8px;align-items:flex-start"><div style="flex:1;min-width:0"><div class="kind">${esc(c.type === 'sentence' ? 'предложение' : (c.pos || 'слово'))} · ${esc(c.topic)} ${c.set}</div><div class="head" lang="de" style="font-size:${c.type === 'sentence' ? 17 : 22}px">${esc(c.de)}</div></div>
+    <button class="icon-btn" data-act="say" data-t="${esc(c.de)}" aria-label="Озвучить" style="background:var(--accent-soft);color:var(--accent-ink)">${I.speak}</button></div>
+    ${c.plural ? `<div class="muted" style="margin-top:4px">мн. ч.: die ${esc(c.plural)}</div>` : ''}
+    <div style="font-size:17px;font-weight:500;margin-top:10px">${esc(c.ru)}</div>
+    ${c.alt && c.alt.length ? `<div class="muted" style="margin-top:4px">также: ${esc(c.alt.join(', '))}</div>` : ''}
+    ${c.abbr ? `<div class="infobox">Полностью: <b lang="de">${esc(c.abbr)}</b></div>` : ''}
+    ${c.parts && c.parts.length > 1 ? `<div class="chips">${c.parts.map((p) => `<span class="chip" lang="de">${esc(p)}</span>`).join('<span class="muted" style="align-self:center">+</span>')}</div>` : ''}
+    ${c.type === 'word' && c.sentence ? `<div class="infobox" lang="de">${esc(c.sentence)}</div>` : ''}
+    <div class="muted" style="margin-top:10px">${c.srs && c.srs.last ? 'Следующее повторение: ' + new Date(c.srs.due).toLocaleDateString('ru-RU') : 'Ещё не изучалось'}</div>
+    <div class="row2" style="margin-top:14px">${doc ? `<button class="btn ghost small" data-act="goto-src" data-id="${c.id}">Открыть в документе</button>` : ''}<button class="btn ghost small" data-act="card-del" data-id="${c.id}" style="color:#C2412F;border-color:#E9B0A6">Удалить</button></div></div>`);
+}
+
+// ============ НАСТРОЙКИ ============
+function voiceOptions(lang, cur) {
+  const list = voices.filter((v) => v.lang && v.lang.toLowerCase().startsWith(lang));
+  const auto = pickVoice(lang === 'de' ? 'de-DE' : 'ru-RU');
+  return `<option value="">Автоматически${auto ? ' (' + esc(auto.name) + ')' : ''}</option>` + list.map((v) => `<option ${v.name === cur ? 'selected' : ''}>${esc(v.name)}</option>`).join('');
+}
+function renderSettings() {
+  const st = S.settings;
+  $app.innerHTML = `<div class="screen"><div class="rhead"><button class="icon-btn" data-act="nav" data-v="library" aria-label="Назад">${I.back}</button><div class="title">Настройки</div></div>
+    <div class="scroll"><div class="wrap">
+      <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
+        <h2>«Объяснить проще» (Gemini)</h2>
+        <div class="muted">Бесплатный ключ: aistudio.google.com → Get API key. Ключ хранится только на этом устройстве.</div>
+        <label class="f">Ключ API<input type="password" id="stKey" value="${esc(st.geminiKey)}" autocomplete="off"></label>
+        <label class="f">Модель<input type="text" id="stModel" value="${esc(st.model)}"></label>
+      </section>
+      <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
+        <h2>Озвучка</h2>
+        <label class="f">Голос<select id="stTts"><option value="system" ${st.tts !== 'gemini' ? 'selected' : ''}>Голос устройства (бесплатно, без интернета)</option><option value="gemini" ${st.tts === 'gemini' ? 'selected' : ''}>Gemini — естественный голос (нужен ключ выше)</option></select></label>
+        <label class="f">Немецкий голос устройства<select id="stVoiceDe">${voiceOptions('de', st.voiceDe)}</select></label>
+        <label class="f">Русский голос устройства<select id="stVoiceRu">${voiceOptions('ru', st.voiceRu)}</select></label>
+        <div class="muted">Лучше всего звучат голоса с пометкой Premium или Enhanced. На Mac их можно скачать: Системные настройки → Доступность → Читание и речь → Системный голос → Управлять голосами → Deutsch.</div>
+        <button class="btn ghost small" data-act="tts-test">Проверить: «der Sicherungsbereich»</button>
+      </section>
+      <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
+        <h2>Наборы</h2>
+        <label class="f">Слов в наборе (новый набор начинается автоматически)<select id="stSize">${[100, 150, 200].map((n) => `<option ${n === st.setSize ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+      </section>
+      <button class="btn" data-act="st-save">Сохранить</button>
+      <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
+        <h2>Синхронизация</h2>
+        <div class="muted">${S.settings.syncUrl ? 'Облако подключено.' : 'Облако ещё не подключено: слова и документы хранятся только в этом браузере.'}</div>
+        <button class="btn" data-act="sync">Синхронизировать</button>
+      </section>
+      <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
+        <h2>Резервная копия</h2>
+        <div class="muted">Пока нет облачной синхронизации, можно перенести слова файлом: скачать здесь и загрузить на другом устройстве.</div>
+        <div class="row2"><button class="btn ghost small" data-act="export">Скачать слова</button><button class="btn ghost small" data-act="pick" data-input="fileBackup">Загрузить файл</button></div>
+      </section>
+      <div class="muted" style="text-align:center">Данные существительных: Wiktionary (CC BY-SA). Распознавание текста: Tesseract.</div>
+    </div></div></div>`;
+}
+
+// ============ события ============
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-act]');
+  if (S.view === 'reader' && S.reader && S.reader.sel >= 0 && !e.target.closest('.pop, .hw, #modal')) { S.reader.sel = -1; drawPage(); }
+  if (!el) return;
+  const a = el.dataset.act, R = S.reader, G = S.game;
+  if (a === 'modal-bg') { if (e.target === el) closeModal(); return; }
+  if (a === 'modal-close') return closeModal();
+  if (a === 'nav') return go(el.dataset.v);
+  if (a === 'pick') return document.getElementById(el.dataset.input).click();
+  if (a === 'import-go') return importGo();
+  if (a === 'open-doc') { if (S.processing[el.dataset.id] && !S.docs.find((d) => d.id === el.dataset.id).pages) return toast('Документ ещё распознаётся'); return openDoc(el.dataset.id); }
+  if (a === 'doc-menu') return docMenu(el.dataset.id);
+  if (a === 'topic-rename') {
+    const old = el.dataset.t; const t = (prompt('Название темы', old) || '').trim();
+    if (!t || t === old) return;
+    for (const d of S.docs.filter((x) => x.topic === old)) { d.topic = t; await db.put('docs', d); }
+    for (const c of S.cards.filter((x) => x.topic === old)) { c.topic = t; await db.put('cards', c); }
+    return render();
+  }
+  if (a === 'doc-rename') { const d = S.docs.find((x) => x.id === el.dataset.id); const t = prompt('Новое название', d.title); if (t) { d.title = t.trim(); await db.put('docs', d); } closeModal(); return render(); }
+  if (a === 'doc-move') { const d = S.docs.find((x) => x.id === el.dataset.id); const t = prompt('Тема', d.topic); if (t) { d.topic = t.trim(); await db.put('docs', d); } closeModal(); return render(); }
+  if (a === 'doc-delete') {
+    const d = S.docs.find((x) => x.id === el.dataset.id);
+    if (!confirm('Удалить «' + d.title + '»? Сохранённые слова останутся в наборах.')) return;
+    for (let i = 1; i <= d.pages; i++) await db.del('pages', d.id + ':' + i);
+    await db.del('docs', d.id); S.docs = S.docs.filter((x) => x !== d); closeModal(); return render();
+  }
+  // чтение
+  if (a === 'page') return goPage(+el.dataset.d);
+  if (a === 'zoom') { const steps = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.25, 1.5, 2, 3, 4]; const z = R.zoom; const nz = +el.dataset.d > 0 ? (steps.find((s) => s > z + 0.01) || 4) : ([...steps].reverse().find((s) => s < z - 0.01) || 0.5); return zoomTo(nz); }
+  if (a === 'tg') return toggleGroup(+el.dataset.g);
+  if (a === 'tr-all') return translateAll();
+  if (a === 'w') return pickWord(+el.dataset.i);
+  if (a === 'pop-close') { R.sel = -1; return drawPage(); }
+  if (a === 'pop-saveword') { await saveWord(); if ($modal.innerHTML) wordSheet(); return; }
+  if (a === 'pop-savesent') return saveSentence();
+  if (a === 'pop-tr') return popTranslate();
+  if (a === 'pop-ex') return popExplain();
+  if (a === 'pop-speak') { const w = R.page.words[R.sel]; return speak(R.info && R.info.lk.isNoun ? R.info.lk.article + ' ' + R.info.lk.lemma : (w.full || w.t)); }
+  if (a === 'pop-more') return wordSheet();
+  if (a === 'say') return speak(el.dataset.t, el.dataset.lang || 'de-DE');
+  // учёба
+  if (a === 'dir') { S.settings.dir = S.settings.dir === 'de' ? 'ru' : 'de'; saveSettings(); return renderStudy(); }
+  if (a === 'set') return setMenu(el.dataset.k);
+  if (a === 'games') return gamesMenu(el.dataset.k);
+  if (a === 'play') { closeModal(); return play(el.dataset.m, el.dataset.k); }
+  if (a === 'exam-pick') return examPick();
+  if (a === 'exam-go') { const keys = [...document.querySelectorAll('.exs:checked')].map((x) => x.value); const pool = sets().filter((s) => keys.includes(s.key)).flatMap((s) => s.cards); closeModal(); if (pool.length < 2) return toast('Выбери наборы со словами'); return play('exam', null, pool); }
+  if (a === 'game-exit') { stopAutoplay(); return go('study'); }
+  if (a === 'flip') { G.flipped = !G.flipped; return renderGame(); }
+  if (a === 'g') { const c = G.q[G.i]; const g = +el.dataset.g; await applyGrade(c, g); if (g === 0) { G.errors.push(c); if (G.mode === 'learn' || G.mode === 'review') G.q.push(c); } G.i++; G.flipped = false; return renderGame(); }
+  if (a === 'opt') { const c = G.q[G.i]; G.answered = el.dataset.id; const ok = el.dataset.id === c.id; if (ok) G.right++; else G.errors.push(c); await applyGrade(c, ok ? 2 : 0); return renderGame(); }
+  if (a === 'art') { const c = G.q[G.i]; G.answered = el.dataset.a; const ok = el.dataset.a === c.article; if (ok) G.right++; else G.errors.push(c); await applyGrade(c, ok ? 2 : 0); return renderGame(); }
+  if (a === 'next') { G.i++; G.answered = null; G.opts = null; return renderGame(); }
+  if (a === 'pc') return tapPair(+el.dataset.k);
+  // словарь
+  if (a === 'card') return cardSheet(el.dataset.id);
+  if (a === 'card-del') { if (!confirm('Удалить карточку?')) return; await db.del('cards', el.dataset.id); S.cards = S.cards.filter((c) => c.id !== el.dataset.id); closeModal(); return render(); }
+  if (a === 'goto-src') { const c = S.cards.find((x) => x.id === el.dataset.id); closeModal(); return openDoc(c.docId, (c.pageN || 1) - 1); }
+  // настройки
+  if (a === 'st-save') { S.settings.geminiKey = document.getElementById('stKey').value.trim(); S.settings.model = document.getElementById('stModel').value.trim() || 'gemini-flash-lite-latest'; S.settings.setSize = +document.getElementById('stSize').value; S.settings.tts = document.getElementById('stTts').value; S.settings.voiceDe = document.getElementById('stVoiceDe').value; S.settings.voiceRu = document.getElementById('stVoiceRu').value; await saveSettings(); return toast('Сохранено'); }
+  if (a === 'tts-test') { S.settings.tts = document.getElementById('stTts').value; S.settings.voiceDe = document.getElementById('stVoiceDe').value; S.settings.geminiKey = document.getElementById('stKey').value.trim(); return speak('der Sicherungsbereich', 'de-DE'); }
+  if (a === 'sync') {
+    return openModal(`<h3>Синхронизация</h3><div style="line-height:1.5">Чтобы слова и документы сами появлялись на телефоне и на Mac, нужно один раз подключить бесплатное облако (Supabase) и выложить приложение по защищённому адресу (GitHub Pages). Для этого нужны два бесплатных аккаунта — настроим вместе, это займёт 15–20 минут.</div>
+      <div class="muted" style="margin-top:10px">А пока можно перенести слова вручную: «Скачать слова» здесь и «Загрузить файл» на другом устройстве.</div>
+      <button class="btn" data-act="export" style="width:100%;margin-top:14px">Скачать слова сейчас</button>`, 'center');
+  }
+  if (a === 'export') {
+    const blob = new Blob([JSON.stringify({ app: 'lernhelfer', v: 1, exported: new Date().toISOString(), cards: S.cards }, null, 1)], { type: 'application/json' });
+    const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = 'lernhelfer-slova-' + new Date().toISOString().slice(0, 10) + '.json'; link.click();
+    return;
+  }
+});
+
+function onFiles(input) {
+  input.addEventListener('change', () => {
+    const files = [...input.files]; input.value = '';
+    if (files.length) openImportSheet(files);
+  });
+}
+onFiles(document.getElementById('fileCamera'));
+onFiles(document.getElementById('fileAny'));
+document.getElementById('fileBackup').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    let added = 0;
+    for (const c of data.cards || []) { if (!S.cards.find((x) => x.id === c.id)) { S.cards.push(c); await db.put('cards', c); added++; } }
+    toast('Добавлено карточек: ' + added); render();
+  } catch (err) { toast('Не удалось прочитать файл'); }
+});
+document.addEventListener('keydown', (e) => {
+  if (S.view !== 'reader') return;
+  if (e.key === 'ArrowRight') goPage(1);
+  if (e.key === 'ArrowLeft') goPage(-1);
+  if (e.key === 'Escape' && S.reader) { closeModal(); S.reader.sel = -1; drawPage(); }
+});
+
+// ---------- старт ----------
+(async () => {
+  await loadAll();
+  render();
+  dictReady().catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(() => {});
+  // документы, которые не успели распознаться (закрыли приложение), помечаем
+  S.docs.filter((d) => !d.pages).forEach((d) => { d.title = d.title.endsWith(' (не распознан)') ? d.title : d.title + ' (не распознан)'; });
+})();
