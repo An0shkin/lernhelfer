@@ -5,7 +5,7 @@ import { BookPlayer } from './player.js';
 import { VOICES as NVOICES, supported as neuralOk, synth as neuralSynth } from './neural.js';
 import { lookup, ready as dictReady } from './dict.js';
 import { grade, newSrs, isNew, isDue, isLearned } from './srs.js';
-import { parseBook, isBookFile } from './books.js';
+import { parseBook, isBookFile, pdfInfo } from './books.js';
 import * as notify from './notify.js';
 import { cloud, init as cloudInit, sync as cloudSync, fetchPageImage, signIn, signUp, resetPassword, setNewPassword, signOut, pending as cloudPending } from './cloud.js';
 
@@ -166,18 +166,134 @@ function openModal(html, cls = '') {
 function closeModal() { if ($modal.innerHTML) stopSpeak(); $modal.innerHTML = ''; }
 
 // ============ БИБЛИОТЕКА ============
+// порядок: свои номера после перетаскивания, новые документы — сверху
+const docKey = (d) => (typeof d.order === 'number' ? d.order : -d.created / 1e6);
+function sortTopics(list) {
+  const ord = Array.isArray(S.settings.topicOrder) ? S.settings.topicOrder : [];
+  return list.sort((a, b) => { const ia = ord.indexOf(a), ib = ord.indexOf(b); if (ia >= 0 && ib >= 0) return ia - ib; if (ia >= 0) return -1; if (ib >= 0) return 1; return a.localeCompare(b, 'de'); });
+}
+async function placeDoc(id, topic, beforeId) {
+  const d = S.docs.find((x) => x.id === id); if (!d) return;
+  const list = S.docs.filter((x) => x.topic === topic && x !== d).sort((a, b) => docKey(a) - docKey(b));
+  let at = beforeId ? list.findIndex((x) => x.id === beforeId) : list.length;
+  if (at < 0) at = list.length;
+  list.splice(at, 0, d);
+  d.topic = topic;
+  for (let i = 0; i < list.length; i++) { if (list[i].order !== i || list[i] === d) { list[i].order = i; await db.put('docs', list[i]); } }
+}
+async function moveTopic(t, beforeT) {
+  const all = sortTopics([...new Set(S.docs.map((d) => d.topic))]).filter((x) => x !== t);
+  let at = beforeT ? all.indexOf(beforeT) : all.length; if (at < 0) at = all.length;
+  all.splice(at, 0, t);
+  S.settings.topicOrder = all; await saveSettings();
+}
+async function groupDocs(dragId, targetId) {
+  const a = S.docs.find((x) => x.id === dragId), b = S.docs.find((x) => x.id === targetId); if (!a || !b) return;
+  const n = topics().filter((t) => /^Группа \d+$/.test(t)).length + 1;
+  const name = (prompt('Название новой группы', 'Группа ' + n) || '').trim();
+  if (!name) return;
+  await placeDoc(b.id, name, null); await placeDoc(a.id, name, null);
+  const ord = sortTopics([...new Set(S.docs.map((d) => d.topic))]).filter((x) => x !== name);
+  const bi = ord.indexOf(b.topic); ord.splice(bi >= 0 ? bi : 0, 0, name);
+  S.settings.topicOrder = ord; await saveSettings();
+  toast('Создана группа «' + name + '»');
+}
+
+// перетаскивание в библиотеке: зажать документ (или заголовок темы) и потянуть
+function setupLibDrag() {
+  const sc = document.querySelector('.screen .scroll'); if (!sc) return;
+  let st = null;
+  const clearMarks = () => document.querySelectorAll('.drop-before,.drop-after,.drop-into').forEach((el) => el.classList.remove('drop-before', 'drop-after', 'drop-into'));
+  const begin = () => {
+    const src = st.el; const r = src.getBoundingClientRect();
+    st.on = true; st.dy = st.y - r.top; st.dx = st.x - r.left;
+    st.ghost = src.cloneNode(true); st.ghost.classList.add('drag-ghost'); st.ghost.style.width = r.width + 'px';
+    document.body.appendChild(st.ghost); src.classList.add('dragging');
+    if (navigator.vibrate) try { navigator.vibrate(12); } catch (e) { /* нет вибрации */ }
+    move(st.x, st.y);
+  };
+  const move = (x, y) => {
+    st.ghost.style.transform = `translate(${x - st.dx}px, ${y - st.dy}px)`;
+    clearMarks(); st.target = null;
+    const el = document.elementFromPoint(x, y); if (!el) return;
+    if (st.kind === 'doc') {
+      const row = el.closest('.docwrap'), head = el.closest('.sh');
+      if (row && row !== st.el) {
+        const r = row.getBoundingClientRect(), f = (y - r.top) / r.height;
+        if (f < 0.28) { row.classList.add('drop-before'); st.target = { type: 'before', id: row.dataset.id }; }
+        else if (f > 0.72) { row.classList.add('drop-after'); st.target = { type: 'after', id: row.dataset.id }; }
+        else { row.classList.add('drop-into'); st.target = { type: 'into', id: row.dataset.id }; }
+      } else if (head) { head.classList.add('drop-into'); st.target = { type: 'topic', topic: head.dataset.topic }; }
+    } else {
+      const sec = el.closest('section[data-topic]');
+      if (sec && sec.dataset.topic !== st.topic) {
+        const r = sec.getBoundingClientRect(), before = y < r.top + r.height / 2;
+        sec.classList.add(before ? 'drop-before' : 'drop-after'); st.target = { topic: sec.dataset.topic, before };
+      }
+    }
+    // автопрокрутка у краёв
+    const sr = sc.getBoundingClientRect();
+    st.auto = y < sr.top + 60 ? -12 : y > sr.bottom - 60 ? 12 : 0;
+    if (st.auto && !st.autoT) st.autoT = setInterval(() => { if (st && st.auto) sc.scrollTop += st.auto; }, 16);
+  };
+  const end = async (cancel) => {
+    const s0 = st; st = null; if (!s0) return;
+    clearTimeout(s0.t); clearInterval(s0.autoT);
+    if (!s0.on) return;
+    S._dragEnd = Date.now();
+    s0.ghost.remove(); s0.el.classList.remove('dragging'); clearMarks();
+    const tg = s0.target; if (cancel || !tg) return;
+    if (s0.kind === 'doc') {
+      const id = s0.el.dataset.id;
+      if (tg.type === 'into') await groupDocs(id, tg.id);
+      else if (tg.type === 'topic') { const first = S.docs.filter((d) => d.topic === tg.topic).sort((a, b) => docKey(a) - docKey(b))[0]; await placeDoc(id, tg.topic, first && first.id); }
+      else {
+        const t = S.docs.find((d) => d.id === tg.id); if (!t) return;
+        const list = S.docs.filter((d) => d.topic === t.topic && d.id !== id).sort((a, b) => docKey(a) - docKey(b));
+        const k = list.findIndex((d) => d.id === tg.id);
+        await placeDoc(id, t.topic, tg.type === 'before' ? tg.id : (list[k + 1] && list[k + 1].id));
+      }
+    } else {
+      const all = sortTopics([...new Set(S.docs.map((d) => d.topic))]).filter((x) => x !== s0.topic);
+      const k = all.indexOf(tg.topic);
+      await moveTopic(s0.topic, tg.before ? tg.topic : all[k + 1]);
+    }
+    render();
+  };
+  sc.addEventListener('pointerdown', (e) => {
+    if (e.button > 0 || st) return;
+    const el = e.target.closest('[data-drag]'); if (!el || e.target.closest('.icon-btn')) return;
+    st = { el, kind: el.dataset.drag, topic: el.dataset.topic, x: e.clientX, y: e.clientY, mouse: e.pointerType === 'mouse', on: false };
+    if (!st.mouse) st.t = setTimeout(() => { if (st && !st.on) begin(); }, 380);
+  });
+  sc.addEventListener('pointermove', (e) => {
+    if (!st) return;
+    if (!st.on) {
+      const d = Math.hypot(e.clientX - st.x, e.clientY - st.y);
+      if (st.mouse && d > 6 && e.buttons === 1) { st.x = e.clientX; st.y = e.clientY; begin(); }
+      else if (!st.mouse && d > 10) { clearTimeout(st.t); st = null; }
+      return;
+    }
+    e.preventDefault(); move(e.clientX, e.clientY);
+  });
+  sc.addEventListener('touchmove', (e) => { if (st && st.on) e.preventDefault(); }, { passive: false });
+  sc.addEventListener('pointerup', () => end(false));
+  sc.addEventListener('pointercancel', () => end(!(st && st.on)));
+  sc.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-drag]')) e.preventDefault(); });
+}
+
 function renderLibrary() {
   const byTopic = new Map();
-  [...S.docs].sort((a, b) => b.created - a.created).forEach((d) => { if (!byTopic.has(d.topic)) byTopic.set(d.topic, []); byTopic.get(d.topic).push(d); });
-  const sections = [...byTopic.keys()].sort((a, b) => a.localeCompare(b, 'de')).map((t) => {
+  [...S.docs].sort((a, b) => docKey(a) - docKey(b)).forEach((d) => { if (!byTopic.has(d.topic)) byTopic.set(d.topic, []); byTopic.get(d.topic).push(d); });
+  const sections = sortTopics([...byTopic.keys()]).map((t) => {
     const docs = byTopic.get(t);
-    return `<section class="section"><div class="sh"><h2 style="display:flex;align-items:center;gap:4px">${esc(t)}<button class="icon-btn" data-act="topic-rename" data-t="${esc(t)}" aria-label="Переименовать тему" style="width:36px;height:36px;color:var(--muted)">✎</button></h2><span class="muted">${docs.length} ${docs.length === 1 ? 'документ' : docs.length < 5 ? 'документа' : 'документов'}</span></div>
+    return `<section class="section" data-topic="${esc(t)}"><div class="sh" data-drag="topic" data-topic="${esc(t)}"><h2 style="display:flex;align-items:center;gap:4px">${esc(t)}<button class="icon-btn" data-act="topic-rename" data-t="${esc(t)}" aria-label="Переименовать тему" style="width:36px;height:36px;color:var(--muted)">✎</button></h2><span class="muted">${docs.length} ${docs.length === 1 ? 'документ' : docs.length < 5 ? 'документа' : 'документов'}</span></div>
       ${docs.map((d) => {
         const pr = S.processing[d.id];
         const saved = S.cards.filter((c) => c.docId === d.id).length;
         const tagCls = d.kind === 'pdf' ? 'pdf' : d.kind === 'book' ? 'book' : 'img';
-        const sub = pr ? (d.kind === 'book' ? 'Открываю книгу…' : `Распознаю: стр. ${pr.done + 1} из ${pr.total}`) : d.kind === 'book' ? `${d.author ? esc(d.author) + ' · ' : ''}стр. ${(d.lastPage || 0) + 1}/${d.pages}${saved ? ' · ' + words(saved) : ''}` : `${d.pages} стр. · ${words(saved)} сохранено`;
-        return `<div style="display:flex;align-items:center"><button class="docrow" data-act="open-doc" data-id="${d.id}">
+        const sub = pr ? (d.kind === 'book' ? 'Открываю книгу…' + (pr.cur ? ' ' + Math.round(pr.cur * 100) + '%' : '') : `Распознаю: стр. ${pr.done + 1} из ${pr.total}`) : d.kind === 'book' ? `${d.author ? esc(d.author) + ' · ' : ''}стр. ${(d.lastPage || 0) + 1}/${d.pages}${saved ? ' · ' + words(saved) : ''}` : `${d.pages} стр. · ${words(saved)} сохранено`;
+        return `<div class="docwrap" data-drag="doc" data-id="${d.id}" style="display:flex;align-items:center"><button class="docrow" data-act="open-doc" data-id="${d.id}">
           <div class="tag ${tagCls}">${d.kind === 'pdf' ? 'PDF' : d.kind === 'book' ? esc((d.fmt || 'BOOK').toUpperCase()) : 'IMG'}</div>
           <div style="flex:1;min-width:0"><div style="font-size:15px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.title)}</div>
           <div class="muted" style="margin-top:2px">${sub}</div>${pr ? `<div class="progress"><div style="width:${Math.round(((pr.done + pr.cur) / pr.total) * 100)}%"></div></div>` : ''}</div>${I.chev}</button>
@@ -190,8 +306,9 @@ function renderLibrary() {
       <button class="btn" data-act="pick" data-input="fileCamera" style="width:100%;margin-top:12px">${I.cam}Сфотографировать страницу</button>
       <div class="row2" style="margin-top:10px"><button class="btn ghost small" data-act="pick" data-input="fileAny">${I.img}Фото или PDF</button><button class="btn ghost small" data-act="pick" data-input="fileBook">${I.book}Книга</button></div>
     </div></div>
-    <div class="scroll"><div class="wrap">${sections || `<div class="empty">Здесь будут твои учебные материалы.<br>Сфотографируй страницу, добавь скриншот, PDF или электронную книгу (EPUB, FB2, TXT) — и читай с переводом.</div>`}</div></div>
+    <div class="scroll"><div class="wrap">${sections ? sections + '<div class="muted" style="text-align:center;padding:4px 0 12px">Зажмите документ и перетащите: выше/ниже — порядок, на другой документ — новая группа, на заголовок — в эту тему.</div>' : ''}${sections ? '' : `<div class="empty">Здесь будут твои учебные материалы.<br>Сфотографируй страницу, добавь скриншот, PDF или электронную книгу (EPUB, FB2, TXT) — и читай с переводом.</div>`}</div></div>
     ${nav('library')}</div>`;
+  setupLibDrag();
 }
 
 function openBookSheet(books) {
@@ -200,26 +317,26 @@ function openBookSheet(books) {
     <div style="display:flex;flex-direction:column;gap:12px">
       <label class="f">Тема (в неё попадут сохранённые слова)<select id="impTopic"><option value="__book" selected>По названию книги</option>${ts.map((t) => `<option>${esc(t)}</option>`).join('')}<option value="__new">+ Новая тема…</option></select></label>
       <label class="f" id="impNewWrap" style="display:none">Название темы<input type="text" id="impNew" placeholder="например, Krimi"></label>
-      <div class="muted">${books.map((f) => esc(f.name)).join(', ')} · поддерживаются EPUB, FB2, FB2.ZIP и TXT</div>
+      <div class="muted">${books.map((f) => esc(f.name)).join(', ')} · поддерживаются EPUB, FB2, FB2.ZIP, TXT и PDF с текстом</div>
       <button class="btn" data-act="book-go">Добавить</button>
     </div>`);
   S._books = books;
   const sel = document.getElementById('impTopic');
   sel.onchange = () => { document.getElementById('impNewWrap').style.display = sel.value === '__new' ? '' : 'none'; };
 }
-async function bookGo() {
+async function bookGo(sel, newName) {
   const files = S._books || [];
-  const sel = document.getElementById('impTopic').value;
-  const fixed = sel === '__book' ? '' : sel === '__new' ? (document.getElementById('impNew').value.trim() || 'Книги') : sel;
+  if (sel == null) { sel = document.getElementById('impTopic').value; newName = (document.getElementById('impNew') || {}).value; }
+  const fixed = sel === '__book' || sel === '__auto' ? '' : sel === '__new' ? ((newName || '').trim() || 'Книги') : sel;
   closeModal();
   for (const f of files) {
-    const fmt = (f.name.match(/\.(fb2\.zip|fb2|epub|txt|zip)$/i) || [, 'txt'])[1].replace('.zip', '').toLowerCase();
+    const fmt = (f.name.match(/\.(fb2\.zip|fb2|epub|txt|zip|pdf)$/i) || [, 'txt'])[1].replace('.zip', '').toLowerCase();
     const doc = { id: uid(), title: f.name.replace(/\.[^.]+(\.zip)?$/i, ''), topic: fixed || 'Книги', kind: 'book', fmt, created: Date.now(), pages: 0, lastPage: 0 };
     S.docs.push(doc);
     S.processing[doc.id] = { done: 0, cur: 0, total: 1 };
     render();
     try {
-      const book = await parseBook(f);
+      const book = await parseBook(f, (x) => { S.processing[doc.id] = { done: 0, cur: x, total: 1 }; if (S.view === 'library') throttleRender(); });
       doc.title = book.title.slice(0, 120); doc.author = book.author || '';
       if (!fixed) doc.topic = book.title.length > 40 ? book.title.slice(0, 38).trim() + '…' : book.title;
       for (let i = 0; i < book.pages.length; i++) await db.put('pages', { id: doc.id + ':' + (i + 1), docId: doc.id, n: i + 1, kind: 'text', paras: book.pages[i] });
@@ -237,8 +354,9 @@ async function bookGo() {
   }
 }
 
+const isPdfFile = (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
 function openImportSheet(files) {
-  const books = files.filter(isBookFile);
+  const books = files.filter((f) => isBookFile(f) && !isPdfFile(f));
   if (books.length) { files = files.filter((f) => !books.includes(f)); openBookSheet(books); if (!files.length) return; toast('Книги и документы добавляются по отдельности: сначала книги'); return; }
   const ts = topics();
   const pdfs = files.filter((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
@@ -249,20 +367,37 @@ function openImportSheet(files) {
       <label class="f">Название<input type="text" id="impTitle" value="" placeholder="определится по тексту"></label>
       <label class="f">Тема<select id="impTopic"><option value="__auto" selected>Определить автоматически</option>${ts.map((t) => `<option>${esc(t)}</option>`).join('')}<option value="__new">+ Новая тема…</option></select></label>
       <label class="f" id="impNewWrap" style="display:none">Название темы<input type="text" id="impNew" placeholder="например, Elektrotechnik"></label>
+      ${pdfs.length ? `<div class="f" role="radiogroup" aria-label="Как открыть PDF"><div style="font-size:14px;font-weight:500;margin-bottom:6px">Как открыть PDF</div>
+        <label class="radio"><input type="radio" name="pdfMode" value="pages" checked> <span><b>Как страницы</b> — вёрстка как в оригинале, удобно для учебников и таблиц</span></label>
+        <label class="radio"><input type="radio" name="pdfMode" value="book"> <span><b>Как книгу</b> — сплошной текст, удобно читать на телефоне, можно слушать</span></label>
+        <div class="muted" id="pdfHint" style="margin-top:4px">Проверяю PDF…</div></div>` : ''}
       <div class="muted">${what} · текст распознается на этом устройстве${pdfs.length + (imgs.length ? 1 : 0) > 1 ? ' · каждый PDF станет отдельным документом' : ''}</div>
       <button class="btn" data-act="import-go">Добавить</button>
     </div>`);
   S._import = { pdfs, imgs };
+  if (pdfs.length) pdfInfo(pdfs[0]).then((inf) => {
+    const h = document.getElementById('pdfHint'); if (!h) return;
+    if (inf.hasText && inf.pages > 30) { document.querySelector('input[name=pdfMode][value=book]').checked = true; h.textContent = inf.pages + ' стр., есть текст — это похоже на книгу, лучше открыть как книгу.'; }
+    else if (inf.hasText) h.textContent = inf.pages + ' стр., есть текстовый слой — откроется быстро, без распознавания.';
+    else { h.textContent = inf.pages + ' стр., это сканы — текст будет распознан. «Как книгу» для сканов недоступно.'; const b = document.querySelector('input[name=pdfMode][value=book]'); if (b) b.disabled = true; }
+  }).catch(() => { const h = document.getElementById('pdfHint'); if (h) h.textContent = ''; });
   const sel = document.getElementById('impTopic');
   sel.onchange = () => { document.getElementById('impNewWrap').style.display = sel.value === '__new' ? '' : 'none'; };
 }
 
 async function importGo() {
-  const { pdfs, imgs } = S._import || { pdfs: [], imgs: [] };
+  let { pdfs, imgs } = S._import || { pdfs: [], imgs: [] };
+  const mode = (document.querySelector('input[name=pdfMode]:checked') || {}).value;
   const title = document.getElementById('impTitle').value.trim();
   const sel = document.getElementById('impTopic').value;
+  const newName = document.getElementById('impNew').value;
   const auto = sel === '__auto';
-  const topic = auto ? 'Новые документы' : sel === '__new' ? (document.getElementById('impNew').value.trim() || 'Без темы') : sel;
+  const topic = auto ? 'Новые документы' : sel === '__new' ? (newName.trim() || 'Без темы') : sel;
+  if (mode === 'book' && pdfs.length) {
+    S._books = pdfs; pdfs = [];
+    const p = bookGo(sel, newName);
+    if (!imgs.length) return p;
+  }
   closeModal();
   const jobs = [];
   if (imgs.length) jobs.push({ files: imgs, kind: 'image', name: '' });
@@ -344,6 +479,7 @@ function docMenu(id) {
   openModal(`<h3>${esc(d.title)}</h3>
     <button class="menu-item" data-act="doc-rename" data-id="${id}"><span class="t">Переименовать</span></button>
     <button class="menu-item" data-act="doc-move" data-id="${id}"><span class="t">Переместить в другую тему</span></button>
+    <div style="display:flex;gap:8px;margin:6px 0"><button class="btn ghost small" style="flex:1" data-act="doc-up" data-id="${id}">↑ Выше</button><button class="btn ghost small" style="flex:1" data-act="doc-down" data-id="${id}">↓ Ниже</button></div>
     <button class="menu-item" data-act="doc-delete" data-id="${id}"><span class="t" style="color:#C2412F">Удалить документ</span><span class="s">сохранённые слова останутся</span></button>`);
 }
 
@@ -1179,6 +1315,7 @@ document.addEventListener('click', async (e) => {
     if (S.reader.rng) clearRange();
   }
   if (!el) return;
+  if (S._dragEnd && Date.now() - S._dragEnd < 400) return;
   const a = el.dataset.act, R = S.reader, G = S.game;
   if (a === 'modal-bg') { if (e.target === el) closeModal(); return; }
   if (a === 'modal-close') return closeModal();
@@ -1190,12 +1327,25 @@ document.addEventListener('click', async (e) => {
   if (a === 'topic-rename') {
     const old = el.dataset.t; const t = (prompt('Название темы', old) || '').trim();
     if (!t || t === old) return;
+    if (Array.isArray(S.settings.topicOrder)) { S.settings.topicOrder = S.settings.topicOrder.map((x) => (x === old ? t : x)); await saveSettings(); }
     for (const d of S.docs.filter((x) => x.topic === old)) { d.topic = t; await db.put('docs', d); }
     for (const c of S.cards.filter((x) => x.topic === old)) { c.topic = t; await db.put('cards', c); }
     return render();
   }
   if (a === 'doc-rename') { const d = S.docs.find((x) => x.id === el.dataset.id); const t = prompt('Новое название', d.title); if (t) { d.title = t.trim(); await db.put('docs', d); } closeModal(); return render(); }
-  if (a === 'doc-move') { const d = S.docs.find((x) => x.id === el.dataset.id); const t = prompt('Тема', d.topic); if (t) { d.topic = t.trim(); await db.put('docs', d); } closeModal(); return render(); }
+  if (a === 'doc-move') {
+    const d = S.docs.find((x) => x.id === el.dataset.id);
+    return openModal(`<h3>Переместить «${esc(d.title)}»</h3>${sortTopics(topics()).filter((t) => t !== d.topic).map((t) => `<button class="menu-item" data-act="doc-move-to" data-id="${d.id}" data-t="${esc(t)}"><span class="t">${esc(t)}</span></button>`).join('')}<button class="menu-item" data-act="doc-move-new" data-id="${d.id}"><span class="t">+ Новая тема…</span></button>`);
+  }
+  if (a === 'doc-up' || a === 'doc-down') {
+    const d = S.docs.find((x) => x.id === el.dataset.id);
+    const list = S.docs.filter((x) => x.topic === d.topic).sort((p, q) => docKey(p) - docKey(q));
+    const k = list.indexOf(d), j = a === 'doc-up' ? k - 1 : k + 2;
+    if ((a === 'doc-up' && k === 0) || (a === 'doc-down' && k === list.length - 1)) return toast(a === 'doc-up' ? 'Уже первый' : 'Уже последний');
+    await placeDoc(d.id, d.topic, list[j] ? list[j].id : null); closeModal(); return render();
+  }
+  if (a === 'doc-move-to') { await placeDoc(el.dataset.id, el.dataset.t, null); closeModal(); return render(); }
+  if (a === 'doc-move-new') { const t = (prompt('Название новой темы') || '').trim(); if (t) await placeDoc(el.dataset.id, t, null); closeModal(); return render(); }
   if (a === 'doc-delete') {
     const d = S.docs.find((x) => x.id === el.dataset.id);
     if (!confirm('Удалить «' + d.title + '»? Сохранённые слова останутся в наборах.')) return;

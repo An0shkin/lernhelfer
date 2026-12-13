@@ -36,12 +36,47 @@ export async function imageFileToCanvas(file) {
 }
 
 let pdfjsP = null;
+export function loadPdfjs() {
+  if (!pdfjsP) pdfjsP = import('../vendor/pdfjs/pdf.min.mjs').then((m) => { m.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href; return m; });
+  return pdfjsP;
+}
+// шрифты берём свои (а не системные телефона) — иначе буквы на Android «съезжают»
+export async function pdfDocument(file) {
+  const pdfjs = await loadPdfjs();
+  const base = new URL('../vendor/pdfjs/', import.meta.url).href;
+  return pdfjs.getDocument({ data: await file.arrayBuffer(), standardFontDataUrl: base + 'standard_fonts/', cMapUrl: base + 'cmaps/', cMapPacked: true, useSystemFonts: false, disableFontFace: false }).promise;
+}
+// строки текстового слоя PDF: [{t,x,y,w,h}] в координатах отрисованной страницы
+export async function pdfLines(page, vp) {
+  const pdfjs = await loadPdfjs();
+  const tc = await page.getTextContent();
+  const items = [];
+  for (const it of tc.items) {
+    if (!it.str || !it.str.trim()) continue;
+    const m = pdfjs.Util.transform(vp.transform, it.transform);
+    const fs = Math.hypot(m[2], m[3]); if (fs < 2) continue;
+    const width = (it.width || 0) * vp.scale || fs * 0.5 * it.str.length;
+    const x = m[4], y = m[5] - fs * 0.86;
+    // делим кусок на слова пропорционально числу букв
+    const parts = it.str.split(/(\s+)/); const per = width / Math.max(1, it.str.length);
+    let cx = x;
+    for (const p of parts) {
+      if (p && !/^\s+$/.test(p)) items.push({ t: p, x: cx, y, w: per * p.length, h: fs * 1.08, base: m[5], fs });
+      cx += per * p.length;
+    }
+  }
+  items.sort((a, b) => a.base - b.base || a.x - b.x);
+  const lines = [];
+  for (const o of items) {
+    const ln = lines[lines.length - 1];
+    if (ln && Math.abs(ln.base - o.base) < Math.max(ln.fs, o.fs) * 0.45) { ln.items.push(o); }
+    else lines.push({ base: o.base, fs: o.fs, items: [o] });
+  }
+  return lines.map((l) => l.items.sort((a, b) => a.x - b.x));
+}
 // PDF открываем один раз и рендерим страницы по одной, чтобы не держать всё в памяти
 export async function openPdf(file) {
-  if (!pdfjsP) pdfjsP = import('../vendor/pdfjs/pdf.min.mjs').then((m) => { m.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href; return m; });
-  const pdfjs = await pdfjsP;
-  const base = new URL('../vendor/pdfjs/', import.meta.url).href;
-  const doc = await pdfjs.getDocument({ data: await file.arrayBuffer(), standardFontDataUrl: base + 'standard_fonts/' }).promise;
+  const doc = await pdfDocument(file);
   return {
     numPages: doc.numPages,
     async renderPage(i) {
@@ -53,6 +88,8 @@ export async function openPdf(file) {
       const ctx = c.getContext('2d', { willReadFrequently: true });
       ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
       await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      // если в PDF есть текст — берём его вместо распознавания (быстро и без ошибок)
+      try { const ls = await pdfLines(page, vp); if (ls.flat().map((o) => o.t).join('').length >= 30) c._lines = ls; } catch (e) { /* распознаем */ }
       page.cleanup();
       return c;
     }
@@ -66,10 +103,14 @@ export async function analyzeCanvas(canvas, onProgress) {
   const gray = new Uint8Array(W * H);
   for (let i = 0, j = 0; j < gray.length; i += 4, j++) gray[j] = (img[i] * 0.299 + img[i + 1] * 0.587 + img[i + 2] * 0.114) | 0;
   const rules = detectRules(gray, W, H);
-  const worker = await getWorker(onProgress);
-  const { data } = await worker.recognize(canvas, {}, { blocks: true });
-  const lines = (data.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines))
-    .map((l) => l.words.filter((w) => w.confidence > 20).map((w) => ({ t: w.text, x: w.bbox.x0, y: w.bbox.y0, w: w.bbox.x1 - w.bbox.x0, h: w.bbox.y1 - w.bbox.y0 })));
+  let lines;
+  if (canvas._lines) lines = canvas._lines.map((l) => l.map(({ t, x, y, w, h }) => ({ t, x, y, w, h })));
+  else {
+    const worker = await getWorker(onProgress);
+    const { data } = await worker.recognize(canvas, {}, { blocks: true });
+    lines = (data.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines))
+      .map((l) => l.words.filter((w) => w.confidence > 20).map((w) => ({ t: w.text, x: w.bbox.x0, y: w.bbox.y0, w: w.bbox.x1 - w.bbox.x0, h: w.bbox.y1 - w.bbox.y0 })));
+  }
   const res = buildBlocks(lines, rules, W, H);
   const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.86));
   return { w: W, h: H, blob, words: res.words, blocks: res.blocks.filter((b) => b.text.replace(/[^A-Za-zÄÖÜäöüß]/g, '').length >= 3) };

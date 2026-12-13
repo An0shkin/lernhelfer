@@ -1,7 +1,9 @@
 // Электронные книги: TXT, FB2, FB2.ZIP, EPUB → абзацы → страницы для чтения.
 // Всё разбирается на устройстве, книга никуда не отправляется (кроме вашего облака при синхронизации).
 
-export const BOOK_RE = /\.(txt|fb2|fb2\.zip|epub|zip)$/i;
+import { pdfDocument, pdfLines } from './ocr.js';
+
+export const BOOK_RE = /\.(txt|fb2|fb2\.zip|epub|zip|pdf)$/i;
 export const isBookFile = (f) => BOOK_RE.test(f.name) || /epub|fictionbook|text\/plain/i.test(f.type || '');
 const PAGE_CHARS = 1600;
 
@@ -124,14 +126,80 @@ function parseEpub(files, name) {
   return { title: meta('title') || name, author: meta('creator'), paras };
 }
 
+// ---------- PDF с текстовым слоем → сплошной текст книги ----------
+export async function pdfInfo(file) {
+  const doc = await pdfDocument(file);
+  let chars = 0;
+  for (let i = 1; i <= Math.min(doc.numPages, 6); i++) {
+    const tc = await (await doc.getPage(i)).getTextContent();
+    chars += tc.items.map((x) => x.str || '').join('').replace(/\s/g, '').length;
+  }
+  return { pages: doc.numPages, hasText: chars > 200 };
+}
+async function parsePdfBook(file, name, onProgress) {
+  const doc = await pdfDocument(file);
+  let title = name, author = '';
+  try {
+    const md = await doc.getMetadata();
+    const t = ((md.info && md.info.Title) || '').replace(/^Microsoft (Word|PowerPoint) - /i, '').replace(/\.(docx?|pdf|odt)$/i, '').trim();
+    if (t.length > 2 && !/^(about:|https?:|file:|untitled|unbenannt|без названия|document\d*$)/i.test(t)) title = t;
+    if (md.info && md.info.Author && !/^(user|admin|unknown)$/i.test(md.info.Author.trim())) author = md.info.Author.trim();
+  } catch (e) { /* без метаданных */ }
+  const paras = [];
+  let cur = null, total = 0;
+  const push = () => { if (cur && cur.text.trim()) paras.push({ text: cur.text.replace(/\s+/g, ' ').trim(), h: cur.h }); cur = null; };
+  // повторяющиеся колонтитулы (одинаковые строки вверху/внизу многих страниц)
+  const seen = new Map();
+  const pagesLines = [];
+  for (let i = 1; i <= doc.numPages; i++) {
+    const page = await doc.getPage(i);
+    const vp = page.getViewport({ scale: 1 });
+    const lines = (await pdfLines(page, vp)).map((l) => ({ text: l.map((o) => o.t).join(' ').replace(/\s+/g, ' ').trim(), x: l[0].x, x1: l[l.length - 1].x + l[l.length - 1].w, base: l[0].y + l[0].h, fs: l[0].h / 1.08 })).filter((l) => l.text);
+    pagesLines.push({ lines, W: vp.width });
+    for (const l of [lines[0], lines[lines.length - 1]]) if (l) { const k = l.text.replace(/\d+/g, '#'); seen.set(k, (seen.get(k) || 0) + 1); }
+    page.cleanup();
+    if (onProgress && i % 10 === 0) onProgress(i / doc.numPages * 0.6);
+  }
+  const header = (l) => (seen.get(l.text.replace(/\d+/g, '#')) || 0) > Math.max(3, doc.numPages * 0.2);
+  for (let pi = 0; pi < pagesLines.length; pi++) {
+    const { lines } = pagesLines[pi];
+    const body = lines.filter((l, k) => !/^[\d\s\-–—.]{1,7}$/.test(l.text) && !((k === 0 || k === lines.length - 1) && header(l)));
+    if (!body.length) continue;
+    const fsMed = body.map((l) => l.fs).sort((a, b) => a - b)[Math.floor(body.length / 2)];
+    const xs = body.filter((l) => Math.abs(l.fs - fsMed) < fsMed * 0.15).map((l) => l.x).sort((a, b) => a - b);
+    const left = xs[Math.floor(xs.length * 0.2)] ?? body[0].x;
+    const right = Math.max(...body.map((l) => l.x1));
+    const gaps = []; for (let k = 1; k < body.length; k++) gaps.push(body[k].base - body[k - 1].base);
+    const lineGap = gaps.filter((g) => g > 0).sort((a, b) => a - b)[Math.floor(gaps.length / 2)] || fsMed * 1.3;
+    for (let k = 0; k < body.length; k++) {
+      const l = body[k], prev = k ? body[k - 1] : null;
+      const big = l.fs > fsMed * 1.18;
+      const indent = l.x > left + fsMed * 0.9;
+      const gap = prev && l.base - prev.base > lineGap * 1.45;
+      const prevShort = prev && prev.x1 < right - fsMed * 3 && /[.!?:…"»“”)]$/.test(prev.text);
+      const newPara = !cur || big !== !!cur.h || indent || gap || prevShort || (k === 0 && (indent || big));
+      if (newPara && !(k === 0 && cur && !indent && !big && !/[.!?:…"»“”)]$/.test(cur.text))) { push(); cur = { text: '', h: big }; }
+      if (!cur) cur = { text: '', h: big };
+      if (/[A-Za-zÄÖÜäöüßА-яЁё]-$/.test(cur.text) && /^[a-zäöüßа-яё]/.test(l.text)) cur.text = cur.text.slice(0, -1) + l.text;
+      else cur.text += (cur.text ? ' ' : '') + l.text;
+    }
+    total += body.length;
+  }
+  push();
+  if (total < 20) throw new Error('В этом PDF нет текстового слоя (это сканы). Добавьте его кнопкой «Фото или PDF» — текст распознается');
+  return { title, author, paras };
+}
+
 // ---------- общий вход ----------
-export async function parseBook(file) {
-  const name = file.name.replace(/\.(fb2\.zip|fb2|epub|txt|zip)$/i, '');
+export async function parseBook(file, onProgress) {
+  const name = file.name.replace(/\.(fb2\.zip|fb2|epub|txt|zip|pdf)$/i, '');
   const buf = await file.arrayBuffer();
   const bytes = new Uint8Array(buf);
   const isZip = bytes[0] === 0x50 && bytes[1] === 0x4B;
+  const isPdf = bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46; // %PDF
   let book;
-  if (isZip) {
+  if (isPdf) book = await parsePdfBook(file, file.name.replace(/\.pdf$/i, ''), onProgress);
+  else if (isZip) {
     const files = await unzip(buf);
     if (files['META-INF/container.xml']) book = parseEpub(files, name);
     else {
@@ -146,6 +214,9 @@ export async function parseBook(file) {
   } else if (/\.(mobi|azw3?|pdb)$/i.test(file.name)) {
     throw new Error('Формат Kindle не поддерживается — сохраните книгу в EPUB (например, через бесплатную программу Calibre)');
   } else {
+    let bin = 0; const n = Math.min(bytes.length, 4000);
+    for (let i = 0; i < n; i++) if (bytes[i] === 0) bin++;
+    if (bin > 10) throw new Error('Это не текстовый файл. Поддерживаются EPUB, FB2, TXT и PDF');
     book = parseTxt(decodeText(bytes), name);
   }
   book.paras = book.paras.filter((p) => /[\p{L}\p{N}]/u.test(p.text));

@@ -181,3 +181,17 @@ input[type=email]{width:100%;height:46px;border:1.5px solid var(--line);border-r
 .tw[data-cur="s"]{background:rgba(91,107,214,.14)}
 .tw[data-cur="w"]{background:rgba(91,107,214,.38);box-shadow:inset 0 -2px 0 var(--accent)}
 .reader .tpage{padding-bottom:150px}
+label.radio{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border:1.5px solid var(--line);border-radius:12px;margin-top:6px;font-size:14px;font-weight:400;line-height:1.4;cursor:pointer}
+label.radio input{margin-top:3px;accent-color:var(--accent)}
+label.radio:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+label.radio:has(input:disabled){opacity:.5}
+/* перетаскивание в библиотеке */
+.docwrap,.sh{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.docwrap.dragging,.section .sh.dragging{opacity:.35}
+.drag-ghost{position:fixed;left:0;top:0;z-index:100;pointer-events:none;background:#fff;border-radius:14px;box-shadow:0 12px 32px rgba(20,22,40,.25);opacity:.95}
+.docwrap.drop-before{box-shadow:inset 0 3px 0 var(--accent)}
+.docwrap.drop-after{box-shadow:inset 0 -3px 0 var(--accent)}
+.docwrap.drop-into{background:var(--accent-soft);box-shadow:inset 0 0 0 2px var(--accent);border-radius:12px}
+.sh.drop-into{background:var(--accent-soft)}
+section.drop-before{box-shadow:0 -4px 0 var(--accent)}
+section.drop-after{box-shadow:0 4px 0 var(--accent)}
