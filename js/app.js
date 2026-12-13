@@ -412,9 +412,9 @@ function drawTextPage() {
   pg.style.width = '100%';
   pg.innerHTML = `<div class="tpage" id="pgi" style="font-size:${(18 * R.zoom).toFixed(1)}px" lang="de">${P.paras.map((para) => {
     const body = para.toks.map((t) => typeof t === 'number' ? `<span class="tw" data-act="w" data-i="${t}" data-saved="${forms.has(norm(P.words[t].t))}" data-sel="${R.sel === t}">${esc(P.words[t].t)}</span>` : esc(t)).join('');
-    const loading = R.loading && R.loading[para.id];
-    return `<div class="tpara ${para.h ? 'th' : ''}"><p>${body}<button class="tpb ${loading ? 'loading' : ''}" data-act="tp" data-id="${para.id}" data-on="${!!open[para.id]}" aria-label="Перевести абзац">${I.tr}</button></p>${open[para.id] ? `<div class="tru" lang="ru">${para.ru ? esc(para.ru) : '…'}</div>` : ''}</div>`;
+    return `<div class="tpara ${para.h ? 'th' : ''}"><p>${body}</p>${open[para.id] ? `<div class="tru" lang="ru">${para.ru ? esc(para.ru) : '…'}</div>` : ''}</div>`;
   }).join('')}<div id="popHost"></div></div>`;
+  paintRange();
   drawPop();
   const all = P.paras.every((b) => open[b.id]);
   const ab = document.getElementById('allBtn');
@@ -434,7 +434,7 @@ function drawPage() {
   const R = S.reader, P = R.page; if (!P) return;
   if (P.kind === 'text') return drawTextPage();
   const vp = document.getElementById('vp'), pg = document.getElementById('pg');
-  const GUT = P.blocks.length ? 40 : 0;
+  const GUT = 0;
   const pw = vp.clientWidth * R.zoom;
   const iw = pw - GUT, ih = iw * P.h / P.w;
   pg.style.width = pw + 'px';
@@ -458,7 +458,9 @@ function drawPage() {
     return `<button class="tg ${loading ? 'loading' : ''}" data-act="tg" data-g="${gi}" data-on="${on}" aria-label="Перевести этот блок" style="left:${iw + 5}px;top:${top}px">${I.tr}</button>`;
   }).join('');
   const wordsHtml = P.words.map((w, wi) => `<button class="hw" data-act="w" data-i="${wi}" data-saved="${forms.has(norm(w.full || w.t))}" data-sel="${R.sel === wi}" aria-label="${esc(w.t)}" style="left:${pct(w.x - 1, P.w)};top:${pct(w.y - 1, P.h)};width:${pct(w.w + 2, P.w)};height:${pct(w.h + 3, P.h)}"></button>`).join('');
-  pg.innerHTML = `<div class="pgi" id="pgi" style="position:relative;width:${iw}px;font-size:${(R.fontPx * iw / P.w).toFixed(2)}px"><img src="${R.url}" alt="Страница ${R.idx + 1}" draggable="false">${wordsHtml}${ovHtml}<div id="popHost"></div></div>${tgHtml}`;
+  void tgHtml;
+  pg.innerHTML = `<div class="pgi" id="pgi" style="position:relative;width:${iw}px;font-size:${(R.fontPx * iw / P.w).toFixed(2)}px"><img src="${R.url}" alt="Страница ${R.idx + 1}" draggable="false">${wordsHtml}${ovHtml}<div id="popHost"></div></div>`;
+  paintRange();
   fitOverlays();
   drawPop();
   const all = P.blocks.length && P.blocks.every((b) => open[b.id]);
@@ -485,7 +487,7 @@ function updateToolbar() {
 function goPage(d) {
   const R = S.reader; const i = R.idx + d;
   if (i < 0 || i >= R.total) return;
-  R.open = {}; loadPage(i);
+  R.open = {}; R.rng = null; loadPage(i);
 }
 function zoomTo(z, cx, cy) {
   const R = S.reader; if (!R || !R.page) return;
@@ -503,9 +505,27 @@ function zoomTo(z, cx, cy) {
 function setupGestures() {
   const vp = document.getElementById('vp');
   const pts = new Map();
-  let pinch = null, swipe = null;
+  let pinch = null, swipe = null, hold = null;
+  const wordAt = (x, y) => { const el = document.elementFromPoint(x, y); const w = el && el.closest && el.closest('#pgi [data-act="w"]'); return w ? +w.dataset.i : -1; };
+  const startSel = (i) => {
+    const R = S.reader; if (!R) return;
+    R.sel = -1; R.rng = { a: i, b: i }; swipe = null;
+    const host = document.getElementById('popHost'); if (host) host.innerHTML = '';
+    paintRange();
+    if (navigator.vibrate) try { navigator.vibrate(12); } catch (err) { /* нет вибрации */ }
+  };
+  const selecting = () => S.reader && S.reader.rng && !S.reader.rng.done;
+  // пока выделяем — страница не прокручивается
+  vp.addEventListener('touchmove', (e) => { if (selecting()) e.preventDefault(); }, { passive: false });
+  vp.addEventListener('contextmenu', (e) => e.preventDefault());
   vp.addEventListener('pointerdown', (e) => {
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    clearTimeout(hold && hold.t); hold = null;
+    const wi = pts.size === 1 && e.target.closest && e.target.closest('#pgi [data-act="w"]') ? +e.target.closest('[data-act="w"]').dataset.i : -1;
+    if (wi >= 0) {
+      hold = { i: wi, x: e.clientX, y: e.clientY, mouse: e.pointerType === 'mouse' };
+      if (!hold.mouse) hold.t = setTimeout(() => { if (hold && pts.size === 1) startSel(hold.i); }, 420);
+    }
     if (pts.size === 2) {
       const [a, b] = [...pts.values()];
       const r = vp.getBoundingClientRect();
@@ -516,6 +536,17 @@ function setupGestures() {
   vp.addEventListener('pointermove', (e) => {
     if (!pts.has(e.pointerId)) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (hold && !selecting()) {
+      const moved = Math.hypot(e.clientX - hold.x, e.clientY - hold.y);
+      if (hold.mouse && moved > 8 && e.buttons === 1) startSel(hold.i); // мышью — просто протянуть
+      else if (!hold.mouse && moved > 10) { clearTimeout(hold.t); hold = null; } // палец поехал раньше — это прокрутка
+    }
+    if (selecting()) {
+      const i = wordAt(e.clientX, e.clientY);
+      if (i >= 0 && i !== S.reader.rng.b) { S.reader.rng.b = i; paintRange(); }
+      e.preventDefault();
+      return;
+    }
     if (pinch && pts.size === 2) {
       const [a, b] = [...pts.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
@@ -525,6 +556,8 @@ function setupGestures() {
   }, { passive: false });
   const up = (e) => {
     pts.delete(e.pointerId);
+    if (hold) { clearTimeout(hold.t); hold = null; }
+    if (selecting()) { S._swiped = Date.now(); swipe = null; finishRange(); return; }
     if (pts.size < 2) pinch = null;
     if (swipe && pts.size === 0) {
       const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
@@ -580,6 +613,7 @@ function sentenceOf(P, w) {
 async function pickWord(i) {
   const R = S.reader;
   if (S._swiped && Date.now() - S._swiped < 400) return;
+  if (R.rng) { R.rng = null; }
   if (R.sel === i) { R.sel = -1; drawPage(); return; }
   R.sel = i; R.info = null; R.popTr = false; R.popEx = false; R.exText = ''; R.sentRu = '';
   drawPage();
@@ -594,23 +628,85 @@ async function pickWord(i) {
   drawPop();
 }
 
-function drawPop() {
-  const host = document.getElementById('popHost'); if (!host) return;
-  const R = S.reader, P = R.page;
-  if (R.sel < 0) { host.innerHTML = ''; return; }
-  const w = P.words[R.sel], info = R.info;
-  let posStyle;
+// ---------- выделение фрагмента: зажать слово и провести пальцем ----------
+function rangeText(P, a, b) {
+  const lo = Math.min(a, b), hi = Math.max(a, b);
+  let out = '', prevB = null;
+  for (let i = lo; i <= hi; i++) {
+    const w = P.words[i];
+    const t = (w.full && w.full !== w.t && i === hi ? w.full : w.t);
+    if (out && out.endsWith('-') && prevB === w.b) out = out.slice(0, -1) + t; // перенос по слогам
+    else out += (out ? (prevB !== null && prevB !== w.b ? '\n' : ' ') : '') + t;
+    prevB = w.b;
+  }
+  if (P.kind === 'text') { // в книге берём исходный кусок текста вместе со знаками препинания
+    const para = P.paras.find((x) => x.id === P.words[lo].b);
+    if (para && P.words[hi].b === para.id) {
+      const toks = para.toks; let s = '', on = false;
+      for (const t of toks) { if (t === lo) on = true; if (on) s += typeof t === 'number' ? P.words[t].t : t; if (t === hi) break; }
+      if (s) out = s;
+    }
+  }
+  return out.replace(/[ \t]+/g, ' ').trim();
+}
+function paintRange() {
+  const R = S.reader; if (!R) return;
+  const r = R.rng, lo = r ? Math.min(r.a, r.b) : -1, hi = r ? Math.max(r.a, r.b) : -2;
+  document.querySelectorAll('#pgi [data-act="w"]').forEach((el) => { const i = +el.dataset.i; const on = i >= lo && i <= hi; if ((el.dataset.rng === 'true') !== on) el.dataset.rng = on; });
+}
+function popPos(P, i) {
   if (P.kind === 'text') {
-    const span = document.querySelector(`.tw[data-i="${R.sel}"]`), box = document.getElementById('pgi');
-    if (!span || !box) return;
+    const span = document.querySelector(`.tw[data-i="${i}"]`), box = document.getElementById('pgi');
+    if (!span || !box) return '';
     const sr = span.getBoundingClientRect(), br = box.getBoundingClientRect();
     const vp = document.getElementById('vp').getBoundingClientRect();
     const up = sr.top - vp.top > vp.height * 0.55;
-    posStyle = `left:min(${Math.max(0, sr.left - br.left)}px, calc(100% - 298px));top:${up ? sr.top - br.top - 6 : sr.bottom - br.top + 6}px;${up ? 'transform:translateY(-100%);' : ''}`;
-  } else {
-    const below = w.y < P.h * 0.5;
-    posStyle = `left:min(${pct(w.x, P.w)}, calc(100% - 298px));top:${below ? pct(w.y + w.h + 6, P.h) : pct(w.y - 6, P.h)};${below ? '' : 'transform:translateY(-100%);'}`;
+    return `left:min(${Math.max(0, sr.left - br.left)}px, calc(100% - 298px));top:${up ? sr.top - br.top - 6 : sr.bottom - br.top + 6}px;${up ? 'transform:translateY(-100%);' : ''}`;
   }
+  const w = P.words[i], below = w.y < P.h * 0.5;
+  return `left:min(${pct(w.x, P.w)}, calc(100% - 298px));top:${below ? pct(w.y + w.h + 6, P.h) : pct(w.y - 6, P.h)};${below ? '' : 'transform:translateY(-100%);'}`;
+}
+function drawRangePop(host) {
+  const R = S.reader, P = R.page, r = R.rng;
+  const lo = Math.min(r.a, r.b), hi = Math.max(r.a, r.b);
+  const anchor = P.kind === 'text' ? hi : (P.words[hi].y < P.h * 0.5 ? hi : lo);
+  const saved = S.cards.find((c) => c.type === 'sentence' && c.de === r.text);
+  host.innerHTML = `<div class="pop" style="${popPos(P, anchor)}" lang="ru">
+    <div class="ph" style="display:block"><div class="rsrc" lang="de">${esc(r.text)}</div></div>
+    <div class="box">${r.ru ? esc(r.ru) : r.err ? esc(r.err) : 'перевожу…'}</div>
+    <div style="padding-top:4px">
+      <button class="pa" data-act="rng-save" ${r.ru ? '' : 'disabled'}>${I.lines}${saved ? 'Сохранено в карточки ✓' : 'Сохранить как карточку'}</button>
+      <div style="display:flex;gap:4px;border-top:1px solid var(--dark2);margin-top:4px;padding-top:4px">
+        <button class="pa c" data-act="rng-speak">${I.speak}Озвучить</button>
+        <button class="pa c" data-act="rng-close" aria-label="Закрыть" style="width:44px;flex:none;font-size:18px">×</button>
+      </div></div></div>`;
+}
+async function finishRange() {
+  const R = S.reader, P = R.page, r = R.rng; if (!r) return;
+  r.done = true; r.text = rangeText(P, r.a, r.b); r.ru = ''; r.err = '';
+  R.sel = -1;
+  drawPage();
+  try { r.ru = (await translate(r.text)).tr; } catch (e) { r.err = 'Нет перевода: проверь интернет'; }
+  if (S.reader === R && R.rng === r) drawPop();
+}
+function clearRange() { const R = S.reader; if (R && R.rng) { R.rng = null; paintRange(); drawPop(); } }
+async function saveRange() {
+  const R = S.reader, r = R.rng; if (!r || !r.ru) return;
+  const ex = S.cards.find((c) => c.type === 'sentence' && c.de === r.text);
+  if (ex) { await db.del('cards', ex.id); S.cards = S.cards.filter((c) => c !== ex); toast('Удалено из карточек'); return drawPop(); }
+  const card = { id: uid(), type: 'sentence', de: r.text, ru: r.ru, forms: [], sentence: r.text, docId: R.doc.id, pageN: R.idx + 1, topic: R.doc.topic, set: setNoFor(R.doc.topic), created: Date.now(), srs: newSrs() };
+  S.cards.push(card); await db.put('cards', card);
+  toast('Сохранено в «' + card.topic + ' ' + card.set + '»'); drawPop();
+}
+
+function drawPop() {
+  const host = document.getElementById('popHost'); if (!host) return;
+  const R = S.reader, P = R.page;
+  if (R.rng && R.rng.done) return drawRangePop(host);
+  if (R.sel < 0) { host.innerHTML = ''; return; }
+  const w = P.words[R.sel], info = R.info;
+  const posStyle = popPos(P, R.sel);
+  if (!posStyle) return;
   const head = info ? ((info.lk.article ? info.lk.article + ' ' : '') + (info.lk.isNoun ? info.lk.lemma : info.lk.word)) : esc(w.full || w.t);
   const ru = info ? (info.lk.abbr ? info.lk.abbr.ru : info.tr.tr) : 'перевожу…';
   const savedW = info && findWordCard(info);
@@ -981,7 +1077,10 @@ async function updateNotifySec() { S._notifyOn = await notify.isOn().catch(() =>
 // ============ события ============
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]');
-  if (S.view === 'reader' && S.reader && S.reader.sel >= 0 && !e.target.closest('.pop, .hw, .tw, #modal')) { S.reader.sel = -1; drawPage(); }
+  if (S.view === 'reader' && S.reader && !e.target.closest('.pop, .hw, .tw, #modal') && !(S._swiped && Date.now() - S._swiped < 400)) {
+    if (S.reader.sel >= 0) { S.reader.sel = -1; drawPage(); }
+    if (S.reader.rng) clearRange();
+  }
   if (!el) return;
   const a = el.dataset.act, R = S.reader, G = S.game;
   if (a === 'modal-bg') { if (e.target === el) closeModal(); return; }
@@ -1010,7 +1109,9 @@ document.addEventListener('click', async (e) => {
   if (a === 'page') return goPage(+el.dataset.d);
   if (a === 'zoom') { const steps = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.25, 1.5, 2, 3, 4]; const z = R.zoom; const nz = +el.dataset.d > 0 ? (steps.find((s) => s > z + 0.01) || 4) : ([...steps].reverse().find((s) => s < z - 0.01) || 0.5); return zoomTo(nz); }
   if (a === 'tg') return toggleGroup(+el.dataset.g);
-  if (a === 'tp') return togglePara(el.dataset.id);
+  if (a === 'rng-save') return saveRange();
+  if (a === 'rng-speak') return R && R.rng && speak(R.rng.text, 'de-DE');
+  if (a === 'rng-close') return clearRange();
   if (a === 'book-go') return bookGo();
   if (a === 'tr-all') return translateAll();
   if (a === 'w') return pickWord(+el.dataset.i);

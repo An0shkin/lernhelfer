@@ -165,3 +165,9 @@ input[type=email]{width:100%;height:46px;border:1.5px solid var(--line);border-r
 .hours{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 .hr{height:38px;border-radius:10px;border:1.5px solid var(--line);background:#fff;font:inherit;font-size:14px;color:var(--ink)}
 .hr[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+/* выделение фрагмента */
+.hw[data-rng="true"]{background:rgba(255,196,0,.38);box-shadow:inset 0 -2px 0 #E0A800}
+.tw[data-rng="true"]{background:rgba(255,196,0,.4);box-shadow:inset 0 -2px 0 #E0A800;border-radius:0}
+.tpage{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.pgi,.pgi img{-webkit-touch-callout:none}
+.pop .rsrc{font-size:13px;color:#C9CCE0;line-height:1.35;max-height:5.4em;overflow:auto;white-space:pre-line}
