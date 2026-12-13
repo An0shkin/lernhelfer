@@ -3,6 +3,7 @@ import { imageFileToCanvas, openPdf, analyzeCanvas } from './ocr.js';
 import { translate, explain, posRu, speakGemini, geminiText } from './translate.js';
 import { lookup, ready as dictReady } from './dict.js';
 import { grade, newSrs, isNew, isDue, isLearned } from './srs.js';
+import { cloud, init as cloudInit, sync as cloudSync, fetchPageImage, signIn, signUp, resetPassword, setNewPassword, signOut, pending as cloudPending } from './cloud.js';
 
 const $app = document.getElementById('app');
 const $modal = document.getElementById('modal');
@@ -119,6 +120,7 @@ function render() {
   else if (S.view === 'words') renderWords();
   else if (S.view === 'game') renderGame();
   else if (S.view === 'settings') renderSettings();
+  else if (S.view === 'auth') renderAuth();
 }
 const nav = (cur) => `<nav class="nav">
   <button data-act="nav" data-v="library" ${cur === 'library' ? 'aria-current="page"' : ''}>${I.navLib}Библиотека</button>
@@ -308,6 +310,11 @@ async function loadPage(i) {
   const page = await db.get('pages', R.doc.id + ':' + (i + 1));
   if (!S.reader || S.reader !== R || R.idx !== i) return;
   if (!page) { pg.innerHTML = `<div class="processing">Страница ${i + 1} ещё распознаётся…</div>`; pg.style.width = '100%'; return; }
+  if (!page.blob) {
+    pg.innerHTML = `<div class="processing">Загружаю страницу из облака…</div>`; pg.style.width = '100%';
+    try { await fetchPageImage(page); } catch (e) { pg.innerHTML = `<div class="processing">Не удалось загрузить страницу. Проверьте интернет и откройте её ещё раз.</div>`; return; }
+    if (!S.reader || S.reader !== R || R.idx !== i) return;
+  }
   R.page = page;
   if (R.url) URL.revokeObjectURL(R.url);
   R.url = URL.createObjectURL(page.blob);
@@ -806,7 +813,7 @@ function renderSettings() {
     <div class="scroll"><div class="wrap">
       <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
         <h2>«Объяснить проще» (Gemini)</h2>
-        <div class="muted">Бесплатный ключ: aistudio.google.com → Get API key. Ключ хранится только на этом устройстве.</div>
+        <div class="muted">Бесплатный ключ: aistudio.google.com → Get API key. ${cloud.user ? 'Ключ хранится в вашем аккаунте и появится на всех ваших устройствах.' : 'Ключ хранится только на этом устройстве.'}</div>
         <label class="f">Ключ API<input type="password" id="stKey" value="${esc(st.geminiKey)}" autocomplete="off"></label>
         <label class="f">Модель<input type="text" id="stModel" value="${esc(st.model)}"></label>
       </section>
@@ -824,13 +831,16 @@ function renderSettings() {
       </section>
       <button class="btn" data-act="st-save">Сохранить</button>
       <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
-        <h2>Синхронизация</h2>
-        <div class="muted">${S.settings.syncUrl ? 'Облако подключено.' : 'Облако ещё не подключено: слова и документы хранятся только в этом браузере.'}</div>
-        <button class="btn" data-act="sync">Синхронизировать</button>
+        <h2>Аккаунт и синхронизация</h2>
+        ${cloud.user ? `<div>Вы вошли как <b>${esc(cloud.user.email)}</b></div>
+        <div class="muted" id="syncSt">${syncText()}</div>
+        <button class="btn" data-act="sync">Синхронизировать сейчас</button>
+        <button class="btn ghost small" data-act="logout">Выйти из аккаунта</button>` : `<div class="muted">Вы не вошли: слова и документы хранятся только на этом устройстве. Войдите, чтобы они были одинаковыми на телефоне, планшете и компьютере.</div>
+        <button class="btn" data-act="nav" data-v="auth">Войти или создать аккаунт</button>`}
       </section>
       <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
         <h2>Резервная копия</h2>
-        <div class="muted">Пока нет облачной синхронизации, можно перенести слова файлом: скачать здесь и загрузить на другом устройстве.</div>
+        <div class="muted">Можно дополнительно сохранить слова файлом: скачать здесь и при необходимости загрузить обратно.</div>
         <div class="row2"><button class="btn ghost small" data-act="export">Скачать слова</button><button class="btn ghost small" data-act="pick" data-input="fileBackup">Загрузить файл</button></div>
       </section>
       <div class="muted" style="text-align:center">Данные существительных: Wiktionary (CC BY-SA). Распознавание текста: Tesseract.</div>
@@ -900,10 +910,21 @@ document.addEventListener('click', async (e) => {
   // настройки
   if (a === 'st-save') { S.settings.geminiKey = document.getElementById('stKey').value.trim(); S.settings.model = document.getElementById('stModel').value.trim() || 'gemini-flash-lite-latest'; S.settings.setSize = +document.getElementById('stSize').value; S.settings.tts = document.getElementById('stTts').value; S.settings.voiceDe = document.getElementById('stVoiceDe').value; S.settings.voiceRu = document.getElementById('stVoiceRu').value; await saveSettings(); return toast('Сохранено'); }
   if (a === 'tts-test') { S.settings.tts = document.getElementById('stTts').value; S.settings.voiceDe = document.getElementById('stVoiceDe').value; S.settings.geminiKey = document.getElementById('stKey').value.trim(); return speak('der Sicherungsbereich', 'de-DE'); }
-  if (a === 'sync') {
-    return openModal(`<h3>Синхронизация</h3><div style="line-height:1.5">Чтобы слова и документы сами появлялись на телефоне и на Mac, нужно один раз подключить бесплатное облако (Supabase) и выложить приложение по защищённому адресу (GitHub Pages). Для этого нужны два бесплатных аккаунта — настроим вместе, это займёт 15–20 минут.</div>
-      <div class="muted" style="margin-top:10px">А пока можно перенести слова вручную: «Скачать слова» здесь и «Загрузить файл» на другом устройстве.</div>
-      <button class="btn" data-act="export" style="width:100%;margin-top:14px">Скачать слова сейчас</button>`, 'center');
+  if (a === 'sync') { await cloudSync(); return toast(cloud.status === 'idle' ? 'Синхронизировано' : syncText()); }
+  if (a === 'logout') { if (!confirm('Выйти из аккаунта? Слова и документы останутся в облаке, а с этого устройства будут удалены.')) return; if (await signOut()) { S.docs = []; S.cards = []; S.settings.geminiKey = ''; go('auth'); } return; }
+  if (a === 'auth-tab') { S.authMode = el.dataset.m; return renderAuth(); }
+  if (a === 'auth-go') return authSubmit();
+  if (a === 'auth-forgot') {
+    const email = document.getElementById('auEmail').value.trim();
+    if (!email) return authMsg('Сначала впишите почту, на неё придёт ссылка для нового пароля.');
+    try { await resetPassword(email); authMsg('Письмо отправлено. Откройте ссылку из письма на этом устройстве.', true); } catch (err) { authMsg(err.message); }
+    return;
+  }
+  if (a === 'auth-guest') { await db.kvSet('guest', true, true); return go('library'); }
+  if (a === 'newpw-save') {
+    const pw = document.getElementById('npw').value;
+    try { await setNewPassword(pw); closeModal(); toast('Новый пароль сохранён'); } catch (err) { document.getElementById('npwMsg').textContent = err.message; }
+    return;
   }
   if (a === 'export') {
     const blob = new Blob([JSON.stringify({ app: 'lernhelfer', v: 1, exported: new Date().toISOString(), cards: S.cards }, null, 1)], { type: 'application/json' });
@@ -936,9 +957,70 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && S.reader) { closeModal(); S.reader.sel = -1; drawPage(); }
 });
 
+// ============ ВХОД ============
+function renderAuth() {
+  const m = S.authMode || 'in';
+  $app.innerHTML = `<div class="screen"><div class="scroll"><div class="wrap auth">
+    <img src="./icons/icon-192.png" alt="" width="72" height="72" class="auth-logo">
+    <h1>Lernhelfer</h1>
+    <div class="muted" style="text-align:center">Войдите, чтобы слова, наборы и документы были одинаковыми на всех ваших устройствах.</div>
+    <div class="seg" role="tablist"><button data-act="auth-tab" data-m="in" ${m === 'in' ? 'aria-selected="true"' : ''}>Вход</button><button data-act="auth-tab" data-m="up" ${m === 'up' ? 'aria-selected="true"' : ''}>Новый аккаунт</button></div>
+    <form id="auForm" class="auth-form" onsubmit="return false">
+      <label class="f">Почта<input type="email" id="auEmail" autocomplete="email" inputmode="email" value="${esc(S.authEmail || '')}" required></label>
+      <label class="f">Пароль${m === 'up' ? ' (минимум 6 символов)' : ''}<input type="password" id="auPw" autocomplete="${m === 'up' ? 'new-password' : 'current-password'}" required></label>
+      <div id="auMsg" class="auth-msg" role="status"></div>
+      <button class="btn" data-act="auth-go" type="submit">${m === 'up' ? 'Создать аккаунт' : 'Войти'}</button>
+      ${m === 'in' ? '<button class="linkbtn" data-act="auth-forgot" type="button">Забыли пароль?</button>' : ''}
+    </form>
+    <button class="linkbtn muted" data-act="auth-guest">Продолжить без аккаунта</button>
+  </div></div></div>`;
+}
+function authMsg(t, ok) { const el = document.getElementById('auMsg'); if (el) { el.textContent = t; el.classList.toggle('ok', !!ok); } }
+async function authSubmit() {
+  const email = document.getElementById('auEmail').value.trim(), pw = document.getElementById('auPw').value;
+  S.authEmail = email;
+  if (!email || !pw) return authMsg('Впишите почту и пароль.');
+  const btn = document.querySelector('[data-act="auth-go"]'); btn.disabled = true; authMsg('Подождите…', true);
+  try {
+    if (S.authMode === 'up') {
+      const r = await signUp(email, pw);
+      if (r.confirm) { btn.disabled = false; return authMsg('Почти готово: мы отправили письмо на ' + email + '. Откройте его и нажмите ссылку, потом войдите здесь.', true); }
+    } else await signIn(email, pw);
+    await db.kvDel('guest');
+    await loadAll();
+    toast('Вы вошли. Синхронизация…');
+    go('library');
+  } catch (err) { btn.disabled = false; authMsg(err.message); }
+}
+function syncText() {
+  const st = cloud.status, n = cloudPending();
+  if (st === 'syncing') return 'Синхронизация…';
+  if (st === 'offline') return 'Нет интернета — изменения отправятся позже' + (n ? ' (' + n + ')' : '');
+  if (st === 'error') return 'Ошибка синхронизации: ' + cloud.error;
+  if (cloud.lastSync) return 'Синхронизировано в ' + new Date(cloud.lastSync).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  return 'Ожидает синхронизации';
+}
+function mergeList(cur, fresh, keep = () => false) {
+  const m = new Map(cur.map((o) => [o.id, o]));
+  return fresh.map((f) => { const o = m.get(f.id); if (!o) return f; if (keep(o)) return o; Object.keys(o).forEach((k) => { if (!(k in f)) delete o[k]; }); return Object.assign(o, f); });
+}
+async function onPulled(changed) {
+  if (changed.has('kv')) { const st = await db.kvGet('settings'); if (st) Object.assign(S.settings, st); }
+  if (changed.has('docs')) S.docs = mergeList(S.docs, await db.all('docs'), (d) => S.processing[d.id] && S.processing[d.id].done < S.processing[d.id].total);
+  if (changed.has('cards')) S.cards = mergeList(S.cards, await db.all('cards'));
+  if (['library', 'study', 'words'].includes(S.view) && !$modal.innerHTML) render();
+}
+function onRecovery() {
+  openModal(`<h3>Новый пароль</h3><label class="f">Придумайте новый пароль<input type="password" id="npw" autocomplete="new-password"></label><div id="npwMsg" class="auth-msg"></div><button class="btn" data-act="newpw-save" style="width:100%;margin-top:12px">Сохранить</button>`, 'center');
+}
+
 // ---------- старт ----------
 (async () => {
   await loadAll();
+  let user = null;
+  try { user = await cloudInit({ onPulled, onRecovery, onStatus: () => { const el = document.getElementById('syncSt'); if (el) el.textContent = syncText(); } }); } catch (e) { console.warn('cloud', e); }
+  if (user) await loadAll();
+  else if (!(await db.kvGet('guest'))) S.view = 'auth';
   render();
   dictReady().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(() => {});
