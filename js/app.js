@@ -3,6 +3,8 @@ import { imageFileToCanvas, openPdf, analyzeCanvas } from './ocr.js';
 import { translate, explain, posRu, speakGemini, geminiText } from './translate.js';
 import { lookup, ready as dictReady } from './dict.js';
 import { grade, newSrs, isNew, isDue, isLearned } from './srs.js';
+import { parseBook, isBookFile } from './books.js';
+import * as notify from './notify.js';
 import { cloud, init as cloudInit, sync as cloudSync, fetchPageImage, signIn, signUp, resetPassword, setNewPassword, signOut, pending as cloudPending } from './cloud.js';
 
 const $app = document.getElementById('app');
@@ -26,6 +28,7 @@ const words = (n) => { const m10 = n % 10, m100 = n % 100; return n + ' ' + (m10
 const I = {
   cam: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
   img: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9.5" r="1.5"/><path d="M20 15l-4.5-4.5L6 20"/></svg>',
+  book: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h10"/></svg>',
   pdf: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg>',
   back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
   next: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>',
@@ -144,10 +147,10 @@ function renderLibrary() {
       ${docs.map((d) => {
         const pr = S.processing[d.id];
         const saved = S.cards.filter((c) => c.docId === d.id).length;
-        const tagCls = d.kind === 'pdf' ? 'pdf' : 'img';
-        const sub = pr ? `Распознаю: стр. ${pr.done + 1} из ${pr.total}` : `${d.pages} стр. · ${words(saved)} сохранено`;
+        const tagCls = d.kind === 'pdf' ? 'pdf' : d.kind === 'book' ? 'book' : 'img';
+        const sub = pr ? (d.kind === 'book' ? 'Открываю книгу…' : `Распознаю: стр. ${pr.done + 1} из ${pr.total}`) : d.kind === 'book' ? `${d.author ? esc(d.author) + ' · ' : ''}стр. ${(d.lastPage || 0) + 1}/${d.pages}${saved ? ' · ' + words(saved) : ''}` : `${d.pages} стр. · ${words(saved)} сохранено`;
         return `<div style="display:flex;align-items:center"><button class="docrow" data-act="open-doc" data-id="${d.id}">
-          <div class="tag ${tagCls}">${d.kind === 'pdf' ? 'PDF' : 'IMG'}</div>
+          <div class="tag ${tagCls}">${d.kind === 'pdf' ? 'PDF' : d.kind === 'book' ? esc((d.fmt || 'BOOK').toUpperCase()) : 'IMG'}</div>
           <div style="flex:1;min-width:0"><div style="font-size:15px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.title)}</div>
           <div class="muted" style="margin-top:2px">${sub}</div>${pr ? `<div class="progress"><div style="width:${Math.round(((pr.done + pr.cur) / pr.total) * 100)}%"></div></div>` : ''}</div>${I.chev}</button>
           <button class="icon-btn" data-act="doc-menu" data-id="${d.id}" aria-label="Действия с документом" style="margin-right:8px">${I.dots}</button></div>`;
@@ -157,13 +160,58 @@ function renderLibrary() {
     <div class="head"><div class="wrap" style="gap:0">
       <div class="headrow"><div style="flex:1"><div class="sub">Lernhelfer</div><h1>Библиотека</h1></div><button class="icon-btn" data-act="nav" data-v="settings" aria-label="Настройки">${I.gear}</button></div>
       <button class="btn" data-act="pick" data-input="fileCamera" style="width:100%;margin-top:12px">${I.cam}Сфотографировать страницу</button>
-      <button class="btn ghost small" data-act="pick" data-input="fileAny" style="width:100%;margin-top:10px">${I.img}Скриншот, фото или PDF</button>
+      <div class="row2" style="margin-top:10px"><button class="btn ghost small" data-act="pick" data-input="fileAny">${I.img}Фото или PDF</button><button class="btn ghost small" data-act="pick" data-input="fileBook">${I.book}Книга</button></div>
     </div></div>
-    <div class="scroll"><div class="wrap">${sections || `<div class="empty">Здесь будут твои учебные материалы.<br>Сфотографируй страницу, добавь скриншот или PDF — текст распознается, и его можно будет читать с переводом.</div>`}</div></div>
+    <div class="scroll"><div class="wrap">${sections || `<div class="empty">Здесь будут твои учебные материалы.<br>Сфотографируй страницу, добавь скриншот, PDF или электронную книгу (EPUB, FB2, TXT) — и читай с переводом.</div>`}</div></div>
     ${nav('library')}</div>`;
 }
 
+function openBookSheet(books) {
+  const ts = topics();
+  openModal(`<h3>${books.length === 1 ? 'Новая книга' : 'Новые книги: ' + books.length}</h3>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <label class="f">Тема (в неё попадут сохранённые слова)<select id="impTopic"><option value="__book" selected>По названию книги</option>${ts.map((t) => `<option>${esc(t)}</option>`).join('')}<option value="__new">+ Новая тема…</option></select></label>
+      <label class="f" id="impNewWrap" style="display:none">Название темы<input type="text" id="impNew" placeholder="например, Krimi"></label>
+      <div class="muted">${books.map((f) => esc(f.name)).join(', ')} · поддерживаются EPUB, FB2, FB2.ZIP и TXT</div>
+      <button class="btn" data-act="book-go">Добавить</button>
+    </div>`);
+  S._books = books;
+  const sel = document.getElementById('impTopic');
+  sel.onchange = () => { document.getElementById('impNewWrap').style.display = sel.value === '__new' ? '' : 'none'; };
+}
+async function bookGo() {
+  const files = S._books || [];
+  const sel = document.getElementById('impTopic').value;
+  const fixed = sel === '__book' ? '' : sel === '__new' ? (document.getElementById('impNew').value.trim() || 'Книги') : sel;
+  closeModal();
+  for (const f of files) {
+    const fmt = (f.name.match(/\.(fb2\.zip|fb2|epub|txt|zip)$/i) || [, 'txt'])[1].replace('.zip', '').toLowerCase();
+    const doc = { id: uid(), title: f.name.replace(/\.[^.]+(\.zip)?$/i, ''), topic: fixed || 'Книги', kind: 'book', fmt, created: Date.now(), pages: 0, lastPage: 0 };
+    S.docs.push(doc);
+    S.processing[doc.id] = { done: 0, cur: 0, total: 1 };
+    render();
+    try {
+      const book = await parseBook(f);
+      doc.title = book.title.slice(0, 120); doc.author = book.author || '';
+      if (!fixed) doc.topic = book.title.length > 40 ? book.title.slice(0, 38).trim() + '…' : book.title;
+      for (let i = 0; i < book.pages.length; i++) await db.put('pages', { id: doc.id + ':' + (i + 1), docId: doc.id, n: i + 1, kind: 'text', paras: book.pages[i] });
+      doc.pages = book.pages.length;
+      await db.put('docs', doc);
+      toast('Книга добавлена: ' + doc.title + ' · ' + doc.pages + ' стр.');
+    } catch (e) {
+      console.warn(e);
+      S.docs = S.docs.filter((d) => d !== doc);
+      for (let i = 1; i <= 2000; i++) { if (!(await db.get('pages', doc.id + ':' + i))) break; await db.del('pages', doc.id + ':' + i); }
+      toast('Не получилось открыть «' + f.name + '»: ' + e.message);
+    }
+    delete S.processing[doc.id];
+    if (S.view === 'library') render();
+  }
+}
+
 function openImportSheet(files) {
+  const books = files.filter(isBookFile);
+  if (books.length) { files = files.filter((f) => !books.includes(f)); openBookSheet(books); if (!files.length) return; toast('Книги и документы добавляются по отдельности: сначала книги'); return; }
   const ts = topics();
   const pdfs = files.filter((f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
   const imgs = files.filter((f) => !pdfs.includes(f));
@@ -272,9 +320,10 @@ function docMenu(id) {
 }
 
 // ============ ЧТЕНИЕ ============
-async function openDoc(id, pageIdx = 0) {
+async function openDoc(id, pageIdx) {
   const doc = S.docs.find((d) => d.id === id);
   if (!doc) return;
+  if (pageIdx == null) pageIdx = doc.kind === 'book' ? Math.min(doc.lastPage || 0, Math.max(0, doc.pages - 1)) : 0;
   S.reader = { doc, idx: pageIdx, total: doc.pages, page: null, url: null, zoom: 1, sel: -1, info: null, popTr: false, popEx: false, exText: '', sentRu: '' };
   go('reader');
 }
@@ -310,6 +359,12 @@ async function loadPage(i) {
   const page = await db.get('pages', R.doc.id + ':' + (i + 1));
   if (!S.reader || S.reader !== R || R.idx !== i) return;
   if (!page) { pg.innerHTML = `<div class="processing">Страница ${i + 1} ещё распознаётся…</div>`; pg.style.width = '100%'; return; }
+  if (page.kind === 'text') {
+    R.page = page; prepText(page);
+    if (R.doc.kind === 'book' && R.doc.lastPage !== i) { R.doc.lastPage = i; db.put('docs', R.doc); }
+    drawPage(); document.getElementById('vp').scrollTo(0, 0);
+    return;
+  }
   if (!page.blob) {
     pg.innerHTML = `<div class="processing">Загружаю страницу из облака…</div>`; pg.style.width = '100%';
     try { await fetchPageImage(page); } catch (e) { pg.innerHTML = `<div class="processing">Не удалось загрузить страницу. Проверьте интернет и откройте её ещё раз.</div>`; return; }
@@ -331,8 +386,53 @@ function savedForms() {
 }
 const norm = (t) => t.toLowerCase().replace(/^[^0-9a-zäöüß]+|[^0-9a-zäöüß]+$/g, '');
 
+// текстовая страница книги: слова и абзацы как у распознанной страницы, но без координат
+const WORD_RE = /[\p{L}\p{N}][\p{L}\p{N}'’\-]*[\p{L}\p{N}]|[\p{L}\p{N}]/gu;
+function prepText(P) {
+  const words = [];
+  for (const para of P.paras) {
+    para.toks = []; let last = 0, m;
+    WORD_RE.lastIndex = 0;
+    while ((m = WORD_RE.exec(para.text))) {
+      if (m.index > last) para.toks.push(para.text.slice(last, m.index));
+      para.toks.push(words.length);
+      words.push({ t: m[0], full: m[0], b: para.id });
+      last = m.index + m[0].length;
+    }
+    if (last < para.text.length) para.toks.push(para.text.slice(last));
+    Object.defineProperty(para, 'toks', { enumerable: false, writable: true, value: para.toks });
+  }
+  Object.defineProperty(P, 'words', { enumerable: false, writable: true, configurable: true, value: words });
+  Object.defineProperty(P, 'blocks', { enumerable: false, writable: true, configurable: true, value: P.paras });
+}
+function drawTextPage() {
+  const R = S.reader, P = R.page;
+  const pg = document.getElementById('pg');
+  const forms = savedForms(), open = R.open || (R.open = {});
+  pg.style.width = '100%';
+  pg.innerHTML = `<div class="tpage" id="pgi" style="font-size:${(18 * R.zoom).toFixed(1)}px" lang="de">${P.paras.map((para) => {
+    const body = para.toks.map((t) => typeof t === 'number' ? `<span class="tw" data-act="w" data-i="${t}" data-saved="${forms.has(norm(P.words[t].t))}" data-sel="${R.sel === t}">${esc(P.words[t].t)}</span>` : esc(t)).join('');
+    const loading = R.loading && R.loading[para.id];
+    return `<div class="tpara ${para.h ? 'th' : ''}"><p>${body}<button class="tpb ${loading ? 'loading' : ''}" data-act="tp" data-id="${para.id}" data-on="${!!open[para.id]}" aria-label="Перевести абзац">${I.tr}</button></p>${open[para.id] ? `<div class="tru" lang="ru">${para.ru ? esc(para.ru) : '…'}</div>` : ''}</div>`;
+  }).join('')}<div id="popHost"></div></div>`;
+  drawPop();
+  const all = P.paras.every((b) => open[b.id]);
+  const ab = document.getElementById('allBtn');
+  if (ab) { ab.dataset.on = all; ab.querySelector('span').textContent = all ? 'Оригинал' : 'Перевести страницу'; }
+}
+async function togglePara(id) {
+  const R = S.reader, P = R.page, para = P.paras.find((x) => x.id === id); if (!para) return;
+  R.open[id] = !R.open[id];
+  if (!R.open[id] || para.ru) return drawPage();
+  R.loading = R.loading || {}; R.loading[id] = true; drawPage();
+  try { para.ru = (await translate(para.text)).tr; db.put('pages', P); } catch (e) { R.open[id] = false; toast('Нет перевода: проверь интернет'); }
+  delete R.loading[id];
+  if (S.reader === R && R.page === P) drawPage();
+}
+
 function drawPage() {
   const R = S.reader, P = R.page; if (!P) return;
+  if (P.kind === 'text') return drawTextPage();
   const vp = document.getElementById('vp'), pg = document.getElementById('pg');
   const GUT = P.blocks.length ? 40 : 0;
   const pw = vp.clientWidth * R.zoom;
@@ -499,12 +599,23 @@ function drawPop() {
   const R = S.reader, P = R.page;
   if (R.sel < 0) { host.innerHTML = ''; return; }
   const w = P.words[R.sel], info = R.info;
-  const below = w.y < P.h * 0.5;
+  let posStyle;
+  if (P.kind === 'text') {
+    const span = document.querySelector(`.tw[data-i="${R.sel}"]`), box = document.getElementById('pgi');
+    if (!span || !box) return;
+    const sr = span.getBoundingClientRect(), br = box.getBoundingClientRect();
+    const vp = document.getElementById('vp').getBoundingClientRect();
+    const up = sr.top - vp.top > vp.height * 0.55;
+    posStyle = `left:min(${Math.max(0, sr.left - br.left)}px, calc(100% - 298px));top:${up ? sr.top - br.top - 6 : sr.bottom - br.top + 6}px;${up ? 'transform:translateY(-100%);' : ''}`;
+  } else {
+    const below = w.y < P.h * 0.5;
+    posStyle = `left:min(${pct(w.x, P.w)}, calc(100% - 298px));top:${below ? pct(w.y + w.h + 6, P.h) : pct(w.y - 6, P.h)};${below ? '' : 'transform:translateY(-100%);'}`;
+  }
   const head = info ? ((info.lk.article ? info.lk.article + ' ' : '') + (info.lk.isNoun ? info.lk.lemma : info.lk.word)) : esc(w.full || w.t);
   const ru = info ? (info.lk.abbr ? info.lk.abbr.ru : info.tr.tr) : 'перевожу…';
   const savedW = info && findWordCard(info);
   const savedS = info && S.cards.find((c) => c.type === 'sentence' && c.de === info.sentence);
-  host.innerHTML = `<div class="pop" style="left:min(${pct(w.x, P.w)}, calc(100% - 298px));top:${below ? pct(w.y + w.h + 6, P.h) : pct(w.y - 6, P.h)};${below ? '' : 'transform:translateY(-100%);'}" lang="ru">
+  host.innerHTML = `<div class="pop" style="${posStyle}" lang="ru">
     <div class="ph"><b lang="de">${esc(head)}</b><span>${esc(ru)}</span></div>
     ${R.popTr ? `<div class="box">${R.sentRu ? esc(R.sentRu) : 'перевожу…'}</div>` : ''}
     ${R.popEx ? `<div class="box ex" style="white-space:pre-line">${R.exText ? esc(R.exText).replace(/^(Смысл|Слово):/gm, '<b>$1:</b>') : 'думаю…'}</div>` : ''}
@@ -830,6 +941,7 @@ function renderSettings() {
         <label class="f">Слов в наборе (новый набор начинается автоматически)<select id="stSize">${[100, 150, 200].map((n) => `<option ${n === st.setSize ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       </section>
       <button class="btn" data-act="st-save">Сохранить</button>
+      <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px" id="notifySec">${notifyHtml()}</section>
       <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
         <h2>Аккаунт и синхронизация</h2>
         ${cloud.user ? `<div>Вы вошли как <b>${esc(cloud.user.email)}</b></div>
@@ -845,12 +957,31 @@ function renderSettings() {
       </section>
       <div class="muted" style="text-align:center">Данные существительных: Wiktionary (CC BY-SA). Распознавание текста: Tesseract.</div>
     </div></div></div>`;
+  updateNotifySec();
 }
+
+// ---------- напоминания ----------
+const nTimes = () => (Array.isArray(S.settings.notifyTimes) && S.settings.notifyTimes.length ? S.settings.notifyTimes : notify.DEFAULT_TIMES);
+function notifyHtml() {
+  const on = S._notifyOn;
+  let body;
+  if (!cloud.user) body = '<div class="muted">Напоминания приходят только с аккаунтом: войдите или создайте его в разделе ниже.</div>';
+  else if (notify.isIOS() && !notify.standalone()) body = '<div class="muted" style="line-height:1.5">На iPhone и iPad уведомления работают только в приложении с экрана «Домой». В Safari нажмите «Поделиться» → «На экран „Домой“», откройте Lernhelfer оттуда и включите напоминания здесь.</div>';
+  else if (!notify.supported()) body = '<div class="muted">Этот браузер не умеет показывать уведомления. Попробуйте Chrome или Safari.</div>';
+  else {
+    const t = nTimes();
+    body = `<div class="muted">${on ? 'Включены. Приходят в выбранные часы, если есть что учить или повторять.' : 'Несколько раз в день — сколько слов сегодня повторить и сколько новых выучить.'}</div>
+      <div class="hours" role="group" aria-label="Часы напоминаний">${[7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22].map((h) => `<button class="hr" data-act="n-hour" data-h="${h}" aria-pressed="${t.includes(h)}">${h}:00</button>`).join('')}</div>
+      ${on ? `<div class="row2"><button class="btn ghost small" data-act="n-test">Проверить</button><button class="btn ghost small" data-act="n-off">Выключить</button></div>` : `<button class="btn" data-act="n-on">Включить напоминания</button>`}`;
+  }
+  return `<h2>Напоминания</h2>${body}`;
+}
+async function updateNotifySec() { S._notifyOn = await notify.isOn().catch(() => false); const el = document.getElementById('notifySec'); if (el) el.innerHTML = notifyHtml(); }
 
 // ============ события ============
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]');
-  if (S.view === 'reader' && S.reader && S.reader.sel >= 0 && !e.target.closest('.pop, .hw, #modal')) { S.reader.sel = -1; drawPage(); }
+  if (S.view === 'reader' && S.reader && S.reader.sel >= 0 && !e.target.closest('.pop, .hw, .tw, #modal')) { S.reader.sel = -1; drawPage(); }
   if (!el) return;
   const a = el.dataset.act, R = S.reader, G = S.game;
   if (a === 'modal-bg') { if (e.target === el) closeModal(); return; }
@@ -879,6 +1010,8 @@ document.addEventListener('click', async (e) => {
   if (a === 'page') return goPage(+el.dataset.d);
   if (a === 'zoom') { const steps = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.25, 1.5, 2, 3, 4]; const z = R.zoom; const nz = +el.dataset.d > 0 ? (steps.find((s) => s > z + 0.01) || 4) : ([...steps].reverse().find((s) => s < z - 0.01) || 0.5); return zoomTo(nz); }
   if (a === 'tg') return toggleGroup(+el.dataset.g);
+  if (a === 'tp') return togglePara(el.dataset.id);
+  if (a === 'book-go') return bookGo();
   if (a === 'tr-all') return translateAll();
   if (a === 'w') return pickWord(+el.dataset.i);
   if (a === 'pop-close') { R.sel = -1; return drawPage(); }
@@ -910,6 +1043,17 @@ document.addEventListener('click', async (e) => {
   // настройки
   if (a === 'st-save') { S.settings.geminiKey = document.getElementById('stKey').value.trim(); S.settings.model = document.getElementById('stModel').value.trim() || 'gemini-flash-lite-latest'; S.settings.setSize = +document.getElementById('stSize').value; S.settings.tts = document.getElementById('stTts').value; S.settings.voiceDe = document.getElementById('stVoiceDe').value; S.settings.voiceRu = document.getElementById('stVoiceRu').value; await saveSettings(); return toast('Сохранено'); }
   if (a === 'tts-test') { S.settings.tts = document.getElementById('stTts').value; S.settings.voiceDe = document.getElementById('stVoiceDe').value; S.settings.geminiKey = document.getElementById('stKey').value.trim(); return speak('der Sicherungsbereich', 'de-DE'); }
+  if (a === 'n-hour') {
+    const h = +el.dataset.h, t = [...nTimes()];
+    const next = t.includes(h) ? t.filter((x) => x !== h) : [...t, h].sort((x, y) => x - y);
+    if (!next.length) return toast('Оставьте хотя бы один час');
+    S.settings.notifyTimes = next; await saveSettings(); updateNotifySec();
+    if (S._notifyOn) notify.refresh(next).then(() => toast('Время напоминаний сохранено'));
+    return;
+  }
+  if (a === 'n-on') { el.disabled = true; try { await notify.enable(nTimes()); toast('Напоминания включены'); } catch (err) { toast(err.message); } return updateNotifySec(); }
+  if (a === 'n-off') { await notify.disable().catch(() => {}); toast('Напоминания выключены'); return updateNotifySec(); }
+  if (a === 'n-test') { el.disabled = true; try { await notify.test(); toast('Отправлено — уведомление придёт через несколько секунд'); } catch (err) { toast('Не получилось: ' + err.message); } el.disabled = false; return; }
   if (a === 'sync') { await cloudSync(); return toast(cloud.status === 'idle' ? 'Синхронизировано' : syncText()); }
   if (a === 'logout') { if (!confirm('Выйти из аккаунта? Слова и документы останутся в облаке, а с этого устройства будут удалены.')) return; if (await signOut()) { S.docs = []; S.cards = []; S.settings.geminiKey = ''; go('auth'); } return; }
   if (a === 'auth-tab') { S.authMode = el.dataset.m; return renderAuth(); }
@@ -941,6 +1085,7 @@ function onFiles(input) {
 }
 onFiles(document.getElementById('fileCamera'));
 onFiles(document.getElementById('fileAny'));
+document.getElementById('fileBook').addEventListener('change', (e) => { const files = [...e.target.files]; e.target.value = ''; if (files.length) openBookSheet(files); });
 document.getElementById('fileBackup').addEventListener('change', async (e) => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try {
@@ -1018,9 +1163,11 @@ function onRecovery() {
 (async () => {
   await loadAll();
   let user = null;
-  try { user = await cloudInit({ onPulled, onRecovery, onStatus: () => { const el = document.getElementById('syncSt'); if (el) el.textContent = syncText(); } }); } catch (e) { console.warn('cloud', e); }
+  try { user = await cloudInit({ onPulled, onRecovery, beforeSignOut: () => notify.disable(), onStatus: () => { const el = document.getElementById('syncSt'); if (el) el.textContent = syncText(); } }); } catch (e) { console.warn('cloud', e); }
   if (user) await loadAll();
   else if (!(await db.kvGet('guest'))) S.view = 'auth';
+  if (location.hash === '#study' && S.view !== 'auth') { S.view = 'study'; history.replaceState(null, '', location.pathname); }
+  notify.isOn().then((on) => { S._notifyOn = on; if (on) notify.refresh(nTimes()); }).catch(() => {});
   render();
   dictReady().catch(() => {});
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(() => {});

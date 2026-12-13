@@ -146,3 +146,22 @@ input[type=email]{width:100%;height:46px;border:1.5px solid var(--line);border-r
 .auth-msg.ok{color:var(--muted)}
 .linkbtn{background:none;border:0;color:var(--accent-ink);font:inherit;font-size:14px;padding:10px;text-decoration:underline;text-underline-offset:3px}
 .linkbtn.muted{color:var(--muted)}
+/* книги */
+.tag.book{background:#FFF3DC;color:#A0620A;font-size:9px}
+.tpage{position:relative;background:#fff;max-width:720px;margin:0 auto;padding:22px 20px 40px;line-height:1.65;color:var(--ink);font-family:Georgia,'Iowan Old Style','Times New Roman',serif;min-height:100%;box-sizing:border-box}
+.tpara{margin:0 0 .9em}
+.tpara p{margin:0;text-align:left;hyphens:auto;-webkit-hyphens:auto}
+.tpara.th p{font-weight:700;font-size:1.15em;line-height:1.35;margin-top:.6em}
+.tw{cursor:pointer;border-radius:3px;padding:0 1px;margin:0 -1px;-webkit-tap-highlight-color:transparent}
+.tw:hover{background:rgba(91,107,214,.12)}
+.tw[data-saved="true"]{background:rgba(91,174,46,.22);box-shadow:inset 0 -2px 0 var(--green)}
+.tw[data-sel="true"]{background:rgba(91,107,214,.28);box-shadow:inset 0 -2px 0 var(--accent)}
+.tpb{display:inline-flex;vertical-align:middle;align-items:center;justify-content:center;width:26px;height:26px;margin-left:6px;border-radius:13px;border:1px solid #C9CEEA;background:#fff;color:var(--accent-ink);padding:0;font-size:14px}
+.tpb[data-on="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+.tpb.loading{opacity:.55}
+.tru{margin-top:.35em;padding:.45em .7em;border-left:3px solid var(--accent);background:var(--accent-soft);border-radius:0 8px 8px 0;font-family:system-ui,-apple-system,sans-serif;font-size:.88em;line-height:1.5;color:#2A2D45}
+.tpage .pop{font-family:system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.35}
+/* напоминания */
+.hours{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.hr{height:38px;border-radius:10px;border:1.5px solid var(--line);background:#fff;font:inherit;font-size:14px;color:var(--ink)}
+.hr[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}

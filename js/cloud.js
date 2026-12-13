@@ -225,6 +225,7 @@ export async function setNewPassword(password) {
 export async function signOut() {
   try { await sync(); } catch (e) { /* выходим всё равно */ }
   if (outbox.size && !confirm('Часть изменений ещё не отправлена в облако (нет интернета). Выйти всё равно? Они пропадут.')) return false;
+  try { if (hooks.beforeSignOut) await hooks.beforeSignOut(); } catch (e) { /* не мешает выходу */ }
   await client().auth.signOut().catch(() => {});
   cloud.user = null;
   for (const s of ['docs', 'pages', 'cards']) await db.clear(s);
@@ -233,3 +234,5 @@ export async function signOut() {
   return true;
 }
 export const pending = () => outbox.size;
+export const sbClient = () => client();
+export const SB = { url: SB_URL, key: SB_KEY };
