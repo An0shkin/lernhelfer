@@ -7,6 +7,18 @@ export const VOICES = {
     { id: 'de_DE-ramona-low', name: 'Ramona — женский (≈60 МБ)' },
     { id: 'de_DE-eva_k-x_low', name: 'Eva — женский, маленький (≈20 МБ)' },
   ],
+  en: [
+    { id: 'en_US-lessac-medium', name: 'Lessac — женский, американский (≈60 МБ)' },
+    { id: 'en_US-ryan-medium', name: 'Ryan — мужской, американский (≈60 МБ)' },
+    { id: 'en_US-amy-medium', name: 'Amy — женский, американский (≈60 МБ)' },
+    { id: 'en_GB-alba-medium', name: 'Alba — женский, британский (≈60 МБ)' },
+    { id: 'en_GB-northern_english_male-medium', name: 'Northern — мужской, британский (≈60 МБ)' },
+  ],
+  uk: [
+    { id: 'uk_UA-ukrainian_tts-medium', name: 'Лада — жіночий (≈75 МБ)' },
+    { id: 'uk_UA-ukrainian_tts-medium#1', name: 'Микита — чоловічий (≈75 МБ)' },
+    { id: 'uk_UA-ukrainian_tts-medium#2', name: 'Тетяна — жіночий (≈75 МБ)' },
+  ],
   ru: [
     { id: 'ru_RU-irina-medium', name: 'Ирина — женский (≈60 МБ)' },
     { id: 'ru_RU-dmitri-medium', name: 'Дмитрий — мужской (≈60 МБ)' },

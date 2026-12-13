@@ -38,7 +38,23 @@ export async function translate(text, { sl = 'de', tl = 'ru', dict = false } = {
 }
 
 const POS_RU = { noun: 'существительное', verb: 'глагол', adjective: 'прилагательное', adverb: 'наречие', preposition: 'предлог', conjunction: 'союз', pronoun: 'местоимение', article: 'артикль', interjection: 'междометие', abbreviation: 'сокращение', prefix: 'приставка', suffix: 'суффикс', particle: 'частица', number: 'числительное' };
-export const posRu = (p) => POS_RU[p] || p || '';
+const POS_UK = { noun: 'іменник', verb: 'дієслово', adjective: 'прикметник', adverb: 'прислівник', preposition: 'прийменник', conjunction: 'сполучник', pronoun: 'займенник', article: 'артикль', interjection: 'вигук', abbreviation: 'скорочення', prefix: 'префікс', suffix: 'суфікс', particle: 'частка', number: 'числівник' };
+export const posRu = (p, tl = 'ru') => (tl === 'uk' ? POS_UK[p] : POS_RU[p]) || p || '';
+
+async function explainAny(sentence, word, key, model, sl, tl) {
+  const ck = sl + tl + ':' + word + '|' + sentence;
+  if (exCache.has(ck)) return exCache.get(ck);
+  const stored = await db.kvGet('ex:' + ck).catch(() => null);
+  if (stored) { exCache.set(ck, stored); return stored; }
+  const L1 = tl === 'uk' ? { m: 'Зміст', w: 'Слово' } : { m: 'Смысл', w: 'Слово' };
+  const prompt = `A learner reads a ${LN[sl]} text. Answer in ${LN[tl]} in exactly two lines, no intro, no markdown:\n` +
+    `${L1.m}: what the fragment means, in simple words, max 25 words.\n` +
+    `${L1.w}: where the word «${word}» comes from — its parts or roots and their meaning, one line (e.g. for German compounds: Sicherungsbereich = Sicherung (…) + Bereich (…); for English: origin/root).\n\nFragment: ${sentence}`;
+  const out = (await geminiText(prompt, key, model, 170)).replace(/\*\*/g, '').trim();
+  exCache.set(ck, out);
+  db.kvSet('ex:' + ck, out).catch(() => {});
+  return out;
+}
 
 // Gemini (бесплатный ключ из Google AI Studio).
 // Быстрый режим: модель Flash-Lite, «размышления» выключены, ответ ограничен по длине.
@@ -72,7 +88,33 @@ export async function geminiText(prompt, key, model, maxTokens = 220) {
 
 // «Объясни проще»: коротко + происхождение слова
 const exCache = new Map();
-export async function explain(sentence, word, key, model) {
+// Слово в контексте предложения: начальная форма (с отделяемой приставкой / фразовый глагол) и перевод именно этого значения
+const LN = { de: 'German', en: 'English', ru: 'Russian', uk: 'Ukrainian' };
+const cxCache = new Map();
+export async function wordInContext(word, sentence, key, model, sl = 'de', tl = 'ru') {
+  const ck = 'cx:' + sl + tl + ':' + word + '|' + sentence;
+  if (cxCache.has(ck)) return cxCache.get(ck);
+  const stored = await db.kvGet(ck).catch(() => null);
+  if (stored) { cxCache.set(ck, stored); return stored; }
+  const prompt = `Text language: ${LN[sl]}. Word: «${word}». Sentence: «${sentence}».\n` +
+    'Return ONLY compact JSON, no markdown: {"base":"…","tr":"…","pos":"…","note":"…"}\n' +
+    `base — dictionary form of the word exactly as it is used in this sentence: ` +
+    (sl === 'de' ? 'for verbs the infinitive INCLUDING a separable prefix that stands elsewhere in the sentence (e.g. "fängt … an" → "anfangen"); for nouns with article (e.g. "der Bereich"); reflexive verbs with "sich".\n' : 'for phrasal verbs include the particle even if it is separated (e.g. "turn the light off" → "turn off"); idioms in base form.\n') +
+    `tr — ${LN[tl]} translation of exactly this meaning in this sentence, 1–4 words.\n` +
+    `pos — part of speech in ${LN[tl]}.\n` +
+    `note — very short hint in ${LN[tl]} only if the word here is part of a separable/phrasal verb or a fixed expression (e.g. "приставка an в конце предложения"), otherwise "".`;
+  const out = await geminiText(prompt, key, model, 140);
+  const m = out.match(/\{[\s\S]*\}/);
+  if (!m) throw new Error('пустой ответ');
+  const j = JSON.parse(m[0]);
+  const res = { base: String(j.base || '').trim(), tr: String(j.tr || '').trim(), pos: String(j.pos || '').trim(), note: String(j.note || '').trim() };
+  cxCache.set(ck, res);
+  db.kvSet(ck, res).catch(() => {});
+  return res;
+}
+
+export async function explain(sentence, word, key, model, sl = 'de', tl = 'ru') {
+  if (sl !== 'de' || tl !== 'ru') return explainAny(sentence, word, key, model, sl, tl);
   const ck = word + '|' + sentence;
   if (exCache.has(ck)) return exCache.get(ck);
   const stored = await db.kvGet('ex:' + ck).catch(() => null);

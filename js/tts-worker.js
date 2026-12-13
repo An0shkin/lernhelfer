@@ -13,6 +13,7 @@ let loading = null;      // Promise загрузки голоса
 let phWasm = null, phData = null;
 
 const voicePath = (id) => { // de_DE-thorsten-medium → de/de_DE/thorsten/medium/de_DE-thorsten-medium.onnx
+  id = id.split('#')[0];
   const [loc, name, q] = id.split('-');
   return `${loc.split('_')[0]}/${loc}/${name}/${q}/${id}.onnx`;
 };
@@ -43,6 +44,7 @@ async function localBuf(name) {
 }
 
 async function load(id) {
+  id = id.split('#')[0];
   if (cur && cur.id === id) return cur;
   if (loading && loading.id === id) return loading.p;
   const p = (async () => {
@@ -87,6 +89,7 @@ function wav(pcm, sr) {
 }
 
 async function synth(id, text) {
+  const sid = +(id.split('#')[1] || 0);
   const { cfg, session } = await load(id);
   const ids = await phonemize(text, cfg.espeak.voice);
   const feeds = {
@@ -94,7 +97,7 @@ async function synth(id, text) {
     input_lengths: new ort.Tensor('int64', BigInt64Array.from([BigInt(ids.length)]), [1]),
     scales: new ort.Tensor('float32', Float32Array.from([cfg.inference.noise_scale, cfg.inference.length_scale, cfg.inference.noise_w]), [3]),
   };
-  if (cfg.num_speakers > 1) feeds.sid = new ort.Tensor('int64', BigInt64Array.from([0n]), [1]);
+  if (cfg.num_speakers > 1) feeds.sid = new ort.Tensor('int64', BigInt64Array.from([BigInt(Math.min(sid, cfg.num_speakers - 1))]), [1]);
   const { output } = await session.run(feeds);
   return wav(output.data, cfg.audio.sample_rate);
 }

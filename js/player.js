@@ -1,7 +1,7 @@
 // Чтение книги вслух: по предложениям, с подсветкой, паузой, перемоткой и управлением с экрана блокировки.
 import * as neural from './neural.js';
 
-const ABBR = /^(z|b|d|h|u|a|s|v|o|bzw|usw|ca|nr|dr|prof|vgl|ggf|evtl|inkl|sog|etc|bspw|ff|st|str|mio|mrd|abs|kap|tab|abb|т|е|г|гг|др|пр|см|стр|им)$/i;
+const ABBR = /^(z|b|d|h|u|a|s|v|o|e|g|i|mr|mrs|ms|jr|vs|no|bzw|usw|ca|nr|dr|prof|vgl|ggf|evtl|inkl|sog|etc|bspw|ff|st|str|mio|mrd|abs|kap|tab|abb|т|е|г|гг|др|пр|см|стр|им)$/i;
 
 // предложения страницы: текст + номера слов (для подсветки)
 export function sentencesOf(P) {
@@ -50,20 +50,38 @@ export class BookPlayer {
     await this.loadSents();
     this.si = 0;
     if (fromWord >= 0) { const k = this.sents.findIndex((s) => fromWord >= s.lo && fromWord <= s.hi); if (k >= 0) this.si = k; }
-    const lang = /[Ѐ-ӿ]/.test(this.sents.slice(0, 5).map((s) => s.text).join(' ')) ? 'ru' : 'de';
-    const v = this.h.voice(lang);
+    const sample = this.sents.slice(0, 8).map((s) => s.text).join(' ');
+    this.lang = /[\u0400-\u04FF]/.test(sample) ? (/[іїєґІЇЄҐ]/.test(sample) ? 'uk' : 'ru') : (this.h.lang ? this.h.lang() : 'de');
+    await this.resolveVoice();
+    if (!this.active) return;
+    this.status = ''; this.emit();
+    this.playCurrent();
+  }
+  async resolveVoice() {
+    const v = this.h.voice(this.lang);
     this.engine = v.engine === 'neural' && neural.supported() ? 'neural' : 'system';
-    this.voice = v.voice; this.lang = lang;
+    this.voice = v.voice;
     if (this.engine === 'neural') {
       this.status = 'Готовлю голос…'; this.emit();
       try { await neural.load(this.voice); } catch (e) {
         this.h.toast('Нейроголос не загрузился (' + e.message + '), читаю голосом устройства');
         this.engine = 'system';
       }
-      if (!this.active) return;
     }
-    this.status = ''; this.emit();
-    this.playCurrent();
+  }
+  // смена голоса или движка на ходу: текущее предложение звучит заново новым голосом
+  async applyVoice() {
+    if (!this.active) return;
+    const was = this.playing;
+    this.token = null;
+    try { this.audio.pause(); } catch (e) { /* пусто */ }
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    for (const p of this.cache.values()) p.then((u) => URL.revokeObjectURL(u)).catch(() => {});
+    this.cache.clear();
+    this.status = 'Меняю голос…'; this.emit();
+    await this.resolveVoice();
+    this.status = ''; this.playing = was; this.emit();
+    if (was) this.playCurrent();
   }
   async loadSents() {
     this.P = await this.h.loadPage(this.page);

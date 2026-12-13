@@ -1,12 +1,13 @@
 import { db, uid } from './db.js';
 import { imageFileToCanvas, openPdf, analyzeCanvas } from './ocr.js';
-import { translate, explain, posRu, speakGemini, stopGemini, geminiText } from './translate.js';
+import { translate, explain, posRu, speakGemini, stopGemini, geminiText, wordInContext } from './translate.js';
 import { BookPlayer } from './player.js';
 import { VOICES as NVOICES, supported as neuralOk, synth as neuralSynth } from './neural.js';
 import { lookup, ready as dictReady } from './dict.js';
 import { grade, newSrs, isNew, isDue, isLearned } from './srs.js';
 import { parseBook, isBookFile, pdfInfo } from './books.js';
 import * as notify from './notify.js';
+import { setLang, startObserver, translateTree } from './i18n.js';
 import { cloud, init as cloudInit, sync as cloudSync, fetchPageImage, signIn, signUp, resetPassword, setNewPassword, signOut, pending as cloudPending } from './cloud.js';
 
 const $app = document.getElementById('app');
@@ -54,12 +55,34 @@ const I = {
   navWords: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>'
 };
 
+// ---------- языки ----------
+const uiLang = () => S.settings.ui || 'ru';
+function setUiLang(l) { setLang(l); translateTree(document.body); }
+// немецкий или английский — по частым словам
+function guessLang(text) {
+  const w = (text.toLowerCase().match(/[a-zäöüß]+/g) || []).slice(0, 3000);
+  if (w.length < 30) return '';
+  const DE = new Set(['der', 'die', 'das', 'und', 'ist', 'nicht', 'ein', 'eine', 'ich', 'sie', 'mit', 'auf', 'den', 'dem', 'zu', 'es', 'sich', 'von', 'auch', 'war']);
+  const EN = new Set(['the', 'and', 'is', 'of', 'to', 'in', 'that', 'it', 'was', 'he', 'she', 'you', 'with', 'for', 'on', 'as', 'his', 'her', 'they', 'at']);
+  let de = 0, en = 0; for (const x of w) { if (DE.has(x)) de++; if (EN.has(x)) en++; }
+  return de > en * 1.3 ? 'de' : en > de * 1.3 ? 'en' : '';
+}
+const TTS = { de: 'de-DE', en: 'en-US', ru: 'ru-RU', uk: 'uk-UA' };
+const learnL = () => S.settings.learn || 'de';
+const nativeL = () => S.settings.native || 'ru';
+const docLang = (d) => (d && d.lang) || 'de';
+const cardLang = (c) => (c && c.lang) || 'de';
+const cardTl = (c) => (c && c.tl) || 'ru';
+const l2 = (x) => String(x || 'de').slice(0, 2).toLowerCase();
+const trOpts = (doc) => ({ sl: docLang(doc), tl: nativeL() });
+
 // ---------- голос ----------
 let voices = [];
 const loadVoices = () => { voices = speechSynthesis.getVoices(); };
 if ('speechSynthesis' in window) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
+const voicePref = (l) => { const v = S.settings.voices || {}; return v[l] !== undefined ? v[l] : l === 'de' ? S.settings.voiceDe : l === 'ru' ? S.settings.voiceRu : ''; };
 function pickVoice(lang) {
-  const pref = lang.startsWith('de') ? S.settings.voiceDe : S.settings.voiceRu;
+  const pref = voicePref(l2(lang));
   const same = voices.filter((x) => x.lang && x.lang.toLowerCase().startsWith(lang.slice(0, 2).toLowerCase()));
   const rank = (v) => (/premium/i.test(v.name) ? 0 : /enhanced|verbessert|улучш|покращ/i.test(v.name) ? 1 : /siri/i.test(v.name) ? 2 : /natural|neural|google/i.test(v.name) ? 3 : 5);
   return same.find((v) => v.name === pref) || [...same].sort((a, b) => rank(a) - rank(b))[0];
@@ -67,7 +90,8 @@ function pickVoice(lang) {
 // остановить озвучку слова/фрагмента (чтение книги останавливается отдельно)
 let player = null;
 const wordAudio = new Audio();
-const bookVoice = (lang) => (lang.startsWith('ru') ? S.settings.bookVoiceRu || 'ru_RU-irina-medium' : S.settings.bookVoiceDe || 'de_DE-thorsten-medium');
+const BOOK_DEF = { de: 'de_DE-thorsten-medium', en: 'en_US-lessac-medium', ru: 'ru_RU-irina-medium', uk: 'uk_UA-ukrainian_tts-medium' };
+const bookVoice = (lang) => { const l = l2(lang); const bv = S.settings.bookVoices || {}; return bv[l] || (l === 'de' && S.settings.bookVoiceDe) || (l === 'ru' && S.settings.bookVoiceRu) || BOOK_DEF[l] || BOOK_DEF.de; };
 function stopSpeak() {
   if (!(player && player.active && player.engine === 'system') && 'speechSynthesis' in window) speechSynthesis.cancel();
   stopGemini();
@@ -331,13 +355,14 @@ async function bookGo(sel, newName) {
   closeModal();
   for (const f of files) {
     const fmt = (f.name.match(/\.(fb2\.zip|fb2|epub|txt|zip|pdf)$/i) || [, 'txt'])[1].replace('.zip', '').toLowerCase();
-    const doc = { id: uid(), title: f.name.replace(/\.[^.]+(\.zip)?$/i, ''), topic: fixed || 'Книги', kind: 'book', fmt, created: Date.now(), pages: 0, lastPage: 0 };
+    const doc = { id: uid(), title: f.name.replace(/\.[^.]+(\.zip)?$/i, ''), topic: fixed || 'Книги', kind: 'book', fmt, lang: learnL(), created: Date.now(), pages: 0, lastPage: 0 };
     S.docs.push(doc);
     S.processing[doc.id] = { done: 0, cur: 0, total: 1 };
     render();
     try {
       const book = await parseBook(f, (x) => { S.processing[doc.id] = { done: 0, cur: x, total: 1 }; if (S.view === 'library') throttleRender(); });
       doc.title = book.title.slice(0, 120); doc.author = book.author || '';
+      doc.lang = guessLang(book.pages.slice(0, 3).flat().map((p) => p.text).join(' ')) || doc.lang;
       if (!fixed) doc.topic = book.title.length > 40 ? book.title.slice(0, 38).trim() + '…' : book.title;
       for (let i = 0; i < book.pages.length; i++) await db.put('pages', { id: doc.id + ':' + (i + 1), docId: doc.id, n: i + 1, kind: 'text', paras: book.pages[i] });
       doc.pages = book.pages.length;
@@ -403,7 +428,7 @@ async function importGo() {
   if (imgs.length) jobs.push({ files: imgs, kind: 'image', name: '' });
   pdfs.forEach((f) => jobs.push({ files: [f], kind: 'pdf', name: f.name.replace(/\.pdf$/i, '') }));
   for (const j of jobs) {
-    const doc = { id: uid(), title: title || j.name || 'Распознаётся…', topic, kind: j.kind, created: Date.now(), pages: 0, autoTitle: !title && !j.name, autoTopic: auto };
+    const doc = { id: uid(), title: title || j.name || 'Распознаётся…', topic, kind: j.kind, lang: learnL(), created: Date.now(), pages: 0, autoTitle: !title && !j.name, autoTopic: auto };
     S.docs.push(doc); await db.put('docs', doc);
     processDoc(doc, j.files, j.kind);
   }
@@ -452,7 +477,7 @@ async function processDoc(doc, files, kind) {
     render();
     for (let i = 0; i < total; i++) {
       const canvas = await getCanvas(i);
-      const r = await analyzeCanvas(canvas, (p) => { S.processing[doc.id].cur = p; if (S.view === 'library') throttleRender(); });
+      const r = await analyzeCanvas(canvas, (p) => { S.processing[doc.id].cur = p; if (S.view === 'library') throttleRender(); }, docLang(doc));
       const page = { id: doc.id + ':' + (i + 1), docId: doc.id, n: i + 1, w: r.w, h: r.h, blob: r.blob, words: r.words, blocks: r.blocks };
       await db.put('pages', page);
       doc.pages = i + 1; await db.put('docs', doc);
@@ -593,7 +618,7 @@ async function togglePara(id) {
   R.open[id] = !R.open[id];
   if (!R.open[id] || para.ru) return drawPage();
   R.loading = R.loading || {}; R.loading[id] = true; drawPage();
-  try { para.ru = (await translate(para.text)).tr; db.put('pages', P); } catch (e) { R.open[id] = false; toast('Нет перевода: проверь интернет'); }
+  try { para.ru = (await translate(para.text, trOpts(R.doc))).tr; db.put('pages', P); } catch (e) { R.open[id] = false; toast('Нет перевода: проверь интернет'); }
   delete R.loading[id];
   if (S.reader === R && R.page === P) drawPage();
 }
@@ -751,7 +776,7 @@ async function toggleGroup(gi) {
   R.loading = R.loading || {}; todo.forEach((b) => { R.loading[b.id] = true; });
   drawPage();
   let fail = false;
-  await Promise.all(todo.map(async (b) => { try { b.ru = (await translate(b.text)).tr; } catch (e) { fail = true; R.open[b.id] = false; } delete R.loading[b.id]; }));
+  await Promise.all(todo.map(async (b) => { try { b.ru = (await translate(b.text, trOpts(R.doc))).tr; } catch (e) { fail = true; R.open[b.id] = false; } delete R.loading[b.id]; }));
   if (fail) toast('Нет перевода: проверь интернет');
   if (todo.length) db.put('pages', P);
   if (S.reader === R && R.page === P) drawPage();
@@ -764,7 +789,7 @@ async function translateAll() {
   drawPage();
   const todo = P.blocks.filter((b) => !b.ru);
   let k = 0;
-  const worker = async () => { while (k < todo.length) { const b = todo[k++]; try { b.ru = (await translate(b.text)).tr; } catch (e) { b.ru = ''; } if (S.reader === R && R.page === P) drawPage(); } };
+  const worker = async () => { while (k < todo.length) { const b = todo[k++]; try { b.ru = (await translate(b.text, trOpts(R.doc))).tr; } catch (e) { b.ru = ''; } if (S.reader === R && R.page === P) drawPage(); } };
   await Promise.all([worker(), worker(), worker()]);
   db.put('pages', P);
 }
@@ -778,6 +803,56 @@ function sentenceOf(P, w) {
   return (parts.find((p) => p.includes(target)) || parts.find((p) => p.includes(w.t)) || b.text).trim();
 }
 
+// ---------- слово в контексте: отделяемые приставки и фразовые глаголы ----------
+const SEP_DE = new Set(['an', 'auf', 'aus', 'ab', 'bei', 'ein', 'fest', 'fort', 'her', 'hin', 'los', 'mit', 'nach', 'vor', 'weg', 'weiter', 'zu', 'zurück', 'zusammen', 'vorbei', 'heraus', 'herein', 'hinaus', 'herum', 'hoch', 'nieder', 'teil', 'statt', 'dar', 'bereit', 'frei', 'kennen', 'kaputt', 'um', 'wieder', 'hinzu', 'hervor', 'entgegen', 'voran', 'voraus', 'zurecht', 'klar', 'heim', 'herunter', 'hinunter', 'herauf', 'hinauf', 'herüber', 'durch']);
+const STOP_DE = new Set('der die das den dem des ein eine einen einem einer eines ich du er sie es wir ihr man mich dich sich uns euch ihn ihm ihnen mir dir nicht auch noch schon nur sehr dann denn doch ja nein und oder aber wenn dass weil ob als wie so hier da dort heute morgen jetzt immer nie oft mit von zu in im am an auf aus bei nach vor für über unter um durch gegen ohne bis seit zum zur vom ins beim kein keine mein dein sein unser dieser diese dieses jeder alle viel mehr was wer wo wann warum gestern bald nun gern'.split(' '));
+const PART_EN = new Set(['up', 'off', 'out', 'down', 'in', 'on', 'away', 'back', 'over', 'around', 'through', 'along', 'about', 'forward', 'apart', 'aside']);
+const EN_VERBS = new Set('back blew blow break breaking breaks bring bringing brings broke brought call called calling calls calm came carried carries carry carrying check checked checking checks clean clear close come comes coming count cross cut cuts cutting did does done drop eat end fall falling falls fell figure figured figures figuring fill filled filling fills find finding finds fit found gave get gets getting give given gives giving go goes going gone got gotten grew grow growing grown grows hand handed hang held hold holding holds hurry join keep keeping keeps kept kick knock lay let lets letting lie lock log look looked looking looks made make makes making mess move pass pay pick picked picking picks plug point pointed pointing points print pull pulled pulling pulls put puts putting ran read ring rule run running runs sat send sending sends sent set sets setting settle shake shakes shaking shook show showed showing shown shows shut sign sit sits sitting slow sort sorted sorting sorts speak speaking speaks split spoke spoken stand standing stands start started starting starts stay stayed step stepped stepping steps stood sum switch switched switches switching take taken takes taking tear think thinking thinks thought threw throw throwing thrown throws tidy took tore torn tried tries try trying turn turned turning turns wake wakes waking wash washed washes washing watch watched watches watching wear wearing wears went wipe woke wore work worked working works worn wrap write writes writing written wrote zip'.split(' '));
+const STOP_EN = new Set('the a an i you he she it we they me him her us them my your his its our their this that these those and or but if to of in on at by for with from as is are was were be been not no very so too then there here what who which'.split(' '));
+const wclean = (t) => String(t || '').replace(/[^\p{L}\p{N}'’-]/gu, '').replace(/-$/, '');
+const PUNCT = /[.,;:!?()–—"„“”»«]/;
+function clauseOf(P, i) {
+  const w = P.words[i]; if (!w) return [i];
+  let groups = [], cur = [];
+  if (P.kind === 'text') {
+    const para = P.paras.find((x) => x.id === w.b);
+    for (const t of (para && para.toks) || []) {
+      if (typeof t === 'number') cur.push(t);
+      else if (PUNCT.test(t) && cur.length) { groups.push(cur); cur = []; }
+    }
+  } else {
+    P.words.forEach((x, j) => { if (x.b !== w.b) return; if (/^[(„"«]/.test(x.t) && cur.length) { groups.push(cur); cur = []; } cur.push(j); if (/[.,;:!?)"“»]$/.test(x.t)) { groups.push(cur); cur = []; } });
+  }
+  if (cur.length) groups.push(cur);
+  return groups.find((g) => g.includes(i)) || [i];
+}
+function phraseFor(P, i, lang) {
+  const cl = clauseOf(P, i), k = cl.indexOf(i);
+  if (cl.length < 2 || k < 0) return null;
+  const W = (j) => wclean(P.words[j].full && j === i ? P.words[j].full : P.words[j].t), lc = (j) => W(j).toLowerCase();
+  if (lang === 'de') {
+    const lastJ = cl[cl.length - 1], last = lc(lastJ);
+    if (!SEP_DE.has(last) || cl.length < 3) return null;
+    const verbOk = (j, pos) => { const x = W(j); return x && !STOP_DE.has(x.toLowerCase()) && (pos === 0 || !/^\p{Lu}/u.test(x)) && x.length > 1; };
+    let verbJ = -1;
+    if (i !== lastJ && k <= 2 && verbOk(i, k)) verbJ = i;
+    else if (i === lastJ) { for (const pos of [1, 0, 2]) { const j = cl[pos]; if (j != null && j !== i && verbOk(j, pos)) { verbJ = j; break; } } }
+    if (verbJ < 0) return null;
+    return { verb: W(verbJ), particle: last, phrase: W(verbJ) + ' ' + last, display: W(verbJ) + ' … ' + last, kind: 'sep' };
+  }
+  if (lang === 'en') {
+    const mk = (j, p, d) => ({ verb: W(j), particle: p, phrase: W(j) + ' ' + p, display: d === 1 ? W(j) + ' ' + p : W(j) + ' … ' + p, kind: 'phrasal' });
+    // слово → частица после него (рядом — любое слово, через 1–2 слова — только известный глагол)
+    if (!STOP_EN.has(lc(i)) && !PART_EN.has(lc(i))) for (let d = 1; d <= 3 && k + d < cl.length; d++) { const p = lc(cl[k + d]); if (PART_EN.has(p) && (d === 1 || EN_VERBS.has(lc(i)))) return mk(i, p, d); }
+    // частица → ищем глагол перед ней
+    if (PART_EN.has(lc(i)) && k > 0) {
+      for (let d = 1; d <= 3 && k - d >= 0; d++) { const j = cl[k - d]; if (EN_VERBS.has(lc(j))) return mk(j, lc(i), d); }
+    }
+  }
+  return null;
+}
+const plainLk = (raw) => { const w = wclean(raw); return { word: w, lemma: w, article: '', plural: '', parts: [{ text: w, known: true }], abbr: null, isNoun: false }; };
+
 async function pickWord(i) {
   const R = S.reader;
   if (S._swiped && Date.now() - S._swiped < 400) return;
@@ -788,13 +863,24 @@ async function pickWord(i) {
   drawPage();
   const w = R.page.words[i];
   const raw = (w.full || w.t).replace(/[„“"»«]/g, '');
-  const lk = await lookup(raw);
+  const lang = docLang(R.doc), o = trOpts(R.doc);
+  const lk = lang === 'de' ? await lookup(raw) : plainLk(raw);
   const base = lk.isNoun ? lk.lemma : lk.word;
+  const sentence = sentenceOf(R.page, w);
+  const ph = phraseFor(R.page, i, lang);
   let tr = { tr: '', dict: [] };
-  try { tr = await translate(base, { dict: true }); } catch (e) { tr = { tr: '—', dict: [], err: true }; }
+  try { tr = await translate(base, { ...o, dict: true }); } catch (e) { tr = { tr: '—', dict: [], err: true }; }
+  if (ph) { try { ph.tr = (await translate(ph.phrase, o)).tr; } catch (e) { ph.tr = ''; } }
   if (R.sel !== i || S.reader !== R) return;
-  R.info = { lk, tr, sentence: sentenceOf(R.page, w), raw };
+  const useCtx = S.settings.geminiKey && S.settings.ctxGemini !== false;
+  R.info = { lk, tr, sentence, raw, ph, ctxLoading: !!useCtx };
   drawPop();
+  if (useCtx) {
+    try { R.info.ctx = await wordInContext(wclean(raw), sentence, S.settings.geminiKey, S.settings.model, o.sl, o.tl); } catch (e) { console.warn('ctx', e); }
+    if (R.sel !== i || S.reader !== R || !R.info) return;
+    R.info.ctxLoading = false;
+    drawPop();
+  }
 }
 
 // ---------- чтение книги вслух ----------
@@ -814,6 +900,7 @@ function ensurePlayer() {
     meta: () => ({ title: player.doc.title, author: player.doc.author }),
     total: () => player.doc.pages,
     voice: (lang) => ({ engine: S.settings.bookEngine === 'system' ? 'system' : 'neural', voice: bookVoice(lang) }),
+    lang: () => docLang(player.doc),
     systemVoice: (lang) => pickVoice(lang),
     toast,
   });
@@ -841,8 +928,19 @@ function drawPlayerBar() {
     <button class="pb" data-act="pl-next" aria-label="Следующее предложение">${I.skipF}</button>
     <button class="pb rate" data-act="pl-rate" aria-label="Скорость">${String(player.rate).replace('.', ',')}×</button>
     <button class="pb" data-act="pl-stop" aria-label="Остановить">${I.stop}</button>
+    <button class="pb" data-act="pl-set" aria-label="Голос и скорость">${I.gear}</button>
     ${player.status ? `<div class="plst">${esc(player.status)}</div>` : ''}
   </div>`;
+}
+function playerSheet() {
+  if (!player) return;
+  const l = player.lang || 'de', eng = S.settings.bookEngine === 'system' ? 'system' : 'neural';
+  openModal(`<h3>Голос чтения</h3><div style="display:flex;flex-direction:column;gap:12px">
+    <label class="f">Чем читать<select data-set="bookEngine">${opt('neural', eng, 'Нейроголос Piper — и с выключенным экраном')}${opt('system', eng, 'Голос устройства')}</select></label>
+    ${eng === 'neural' ? `<label class="f">Голос (${LNAME[l].toLowerCase()})<select data-set="bookVoices.${l}">${NVOICES[l].map((v) => opt(v.id, bookVoice(l), v.name)).join('')}</select></label>` : `<label class="f">Голос устройства (${LNAME[l].toLowerCase()})<select data-set="voices.${l}">${voiceOptions(l, voicePref(l))}</select></label>`}
+    <div><div style="font-size:14px;font-weight:500;margin-bottom:6px">Скорость</div><div class="speeds">${[0.75, 0.9, 1, 1.15, 1.25, 1.5].map((r) => `<button class="hr" data-act="pl-speed" data-r="${r}" aria-pressed="${player.rate === r}">${String(r).replace('.', ',')}×</button>`).join('')}</div></div>
+    <div class="muted">Новый голос включается сразу, с текущего предложения. Первый раз голос скачивается (≈60 МБ).</div>
+  </div>`, 'center');
 }
 async function startReading(fromWord = -1) {
   const R = S.reader; if (!R || R.doc.kind !== 'book') return;
@@ -898,7 +996,7 @@ function drawRangePop(host) {
   const saved = S.cards.find((c) => c.type === 'sentence' && c.de === r.text);
   host.innerHTML = `<div class="pop" style="${popPos(P, anchor)}" lang="ru">
     <div class="ph" style="display:block"><div class="rsrc" lang="de">${esc(r.text)}</div></div>
-    <div class="box">${r.ru ? esc(r.ru) : r.err ? esc(r.err) : 'перевожу…'}</div>
+    <div class="box" translate="no">${r.ru ? esc(r.ru) : r.err ? esc(r.err) : 'перевожу…'}</div>
     <div style="padding-top:4px">
       <button class="pa" data-act="rng-save" ${r.ru ? '' : 'disabled'}>${I.lines}${saved ? 'Сохранено в карточки ✓' : 'Сохранить как карточку'}</button>
       <div style="display:flex;gap:4px;border-top:1px solid var(--dark2);margin-top:4px;padding-top:4px">
@@ -911,7 +1009,7 @@ async function finishRange() {
   r.done = true; r.text = rangeText(P, r.a, r.b); r.ru = ''; r.err = '';
   R.sel = -1;
   drawPage();
-  try { r.ru = (await translate(r.text)).tr; } catch (e) { r.err = 'Нет перевода: проверь интернет'; }
+  try { r.ru = (await translate(r.text, trOpts(R.doc))).tr; } catch (e) { r.err = 'Нет перевода: проверь интернет'; }
   if (S.reader === R && R.rng === r) drawPop();
 }
 function clearRange() { stopSpeak(); const R = S.reader; if (R && R.rng) { R.rng = null; paintRange(); drawPop(); } }
@@ -919,7 +1017,7 @@ async function saveRange() {
   const R = S.reader, r = R.rng; if (!r || !r.ru) return;
   const ex = S.cards.find((c) => c.type === 'sentence' && c.de === r.text);
   if (ex) { await db.del('cards', ex.id); S.cards = S.cards.filter((c) => c !== ex); toast('Удалено из карточек'); return drawPop(); }
-  const card = { id: uid(), type: 'sentence', de: r.text, ru: r.ru, forms: [], sentence: r.text, docId: R.doc.id, pageN: R.idx + 1, topic: R.doc.topic, set: setNoFor(R.doc.topic), created: Date.now(), srs: newSrs() };
+  const card = { id: uid(), type: 'sentence', lang: docLang(R.doc), tl: nativeL(), de: r.text, ru: r.ru, forms: [], sentence: r.text, docId: R.doc.id, pageN: R.idx + 1, topic: R.doc.topic, set: setNoFor(R.doc.topic), created: Date.now(), srs: newSrs() };
   S.cards.push(card); await db.put('cards', card);
   toast('Сохранено в «' + card.topic + ' ' + card.set + '»'); drawPop();
 }
@@ -932,14 +1030,18 @@ function drawPop() {
   const w = P.words[R.sel], info = R.info;
   const posStyle = popPos(P, R.sel);
   if (!posStyle) return;
-  const head = info ? ((info.lk.article ? info.lk.article + ' ' : '') + (info.lk.isNoun ? info.lk.lemma : info.lk.word)) : esc(w.full || w.t);
-  const ru = info ? (info.lk.abbr ? info.lk.abbr.ru : info.tr.tr) : 'перевожу…';
+  const ctx = info && info.ctx, ph = info && info.ph;
+  const head = info ? (ctx && ctx.base ? ctx.base : ph ? ph.display : (info.lk.article ? info.lk.article + ' ' : '') + (info.lk.isNoun ? info.lk.lemma : info.lk.word)) : (w.full || w.t);
+  const ru = info ? (ctx && ctx.tr ? ctx.tr : ph && ph.tr ? ph.tr : info.lk.abbr ? info.lk.abbr.ru : info.tr.tr) : 'перевожу…';
+  const note = info ? (ctx && ctx.note ? ctx.note : ph && !ctx ? (ph.kind === 'sep' ? 'отделяемая приставка «' + ph.particle + '» в конце предложения' : 'фразовый глагол') : '') : '';
+  const single = info && (ctx || ph) && info.tr.tr && info.tr.tr !== ru ? info.tr.tr : '';
   const savedW = info && findWordCard(info);
   const savedS = info && S.cards.find((c) => c.type === 'sentence' && c.de === info.sentence);
   host.innerHTML = `<div class="pop" style="${posStyle}" lang="ru">
-    <div class="ph"><b lang="de">${esc(head)}</b><span>${esc(ru)}</span></div>
+    <div class="ph"><b lang="${docLang(R.doc)}" translate="no">${esc(head)}</b><span translate="no">${esc(ru)}</span></div>
+    ${note || (info && info.ctxLoading) || single ? `<div class="pnote">${note ? `<span${ctx && ctx.note ? ' translate="no"' : ''}>${esc(note)}</span>` : ''}${single ? `<span class="muted2">${note ? ' · ' : ''}${esc(wclean(info.raw))} = <span translate="no">${esc(single)}</span></span>` : ''}${info && info.ctxLoading ? `<span class="muted2">${note || single ? ' · ' : ''}уточняю по контексту…</span>` : ''}</div>` : ''}
     ${R.popTr ? `<div class="box">${R.sentRu ? esc(R.sentRu) : 'перевожу…'}</div>` : ''}
-    ${R.popEx ? `<div class="box ex" style="white-space:pre-line">${R.exText ? esc(R.exText).replace(/^(Смысл|Слово):/gm, '<b>$1:</b>') : 'думаю…'}</div>` : ''}
+    ${R.popEx ? `<div class="box ex" style="white-space:pre-line">${R.exText ? esc(R.exText).replace(/^(Смысл|Зміст|Слово):/gm, '<b>$1:</b>') : 'думаю…'}</div>` : ''}
     <div style="padding-top:4px">
       <button class="pa" data-act="pop-saveword" ${info ? '' : 'disabled'}>${I.card}${savedW ? 'Слово сохранено ✓' : 'Сохранить слово как карточку'}</button>
       <button class="pa" data-act="pop-savesent" ${info ? '' : 'disabled'}>${I.lines}${savedS ? 'Предложение сохранено ✓' : 'Сохранить предложение'}</button>
@@ -953,7 +1055,7 @@ function drawPop() {
       </div></div></div>`;
 }
 function findWordCard(info) {
-  const lemma = (info.lk.isNoun ? info.lk.lemma : info.lk.word).toLowerCase();
+  const lemma = (info.ctx && info.ctx.base ? info.ctx.base.replace(/^(der|die|das)\s+/i, '') : info.ph ? info.ph.display : info.lk.isNoun ? info.lk.lemma : info.lk.word).toLowerCase();
   return S.cards.find((c) => c.type === 'word' && c.lemma && c.lemma.toLowerCase() === lemma);
 }
 
@@ -961,14 +1063,16 @@ async function saveWord() {
   const R = S.reader, info = R.info; if (!info) return;
   const ex = findWordCard(info);
   if (ex) { await db.del('cards', ex.id); S.cards = S.cards.filter((c) => c !== ex); toast('Карточка удалена'); drawPage(); return; }
-  const lk = info.lk;
-  const lemma = lk.isNoun ? lk.lemma : lk.word;
+  const lk = info.lk, ctx = info.ctx, ph = info.ph, tl = nativeL();
+  let lemma = lk.isNoun ? lk.lemma : lk.word, article = lk.article, de = (lk.article ? lk.article + ' ' : '') + lemma;
+  let ru = lk.abbr ? lk.abbr.ru : info.tr.tr, pos = (info.tr.dict && info.tr.dict[0]) ? posRu(info.tr.dict[0].pos, tl) : (lk.isNoun ? posRu('noun', tl) : '');
+  if (ctx && ctx.base) { de = ctx.base; ru = ctx.tr || ru; pos = ctx.pos || pos; const m = ctx.base.match(/^(der|die|das)\s+(.+)$/i); if (m) { article = m[1].toLowerCase(); lemma = m[2]; } else { article = ''; lemma = ctx.base; } }
+  else if (ph) { de = ph.display; lemma = ph.display; article = ''; ru = ph.tr || ru; pos = posRu('verb', tl); }
   const card = {
-    id: uid(), type: 'word', lemma, article: lk.article, plural: lk.plural,
-    de: (lk.article ? lk.article + ' ' : '') + lemma,
-    ru: lk.abbr ? lk.abbr.ru : info.tr.tr,
-    alt: (info.tr.dict || []).flatMap((d) => d.terms).filter((t) => t && t !== info.tr.tr).slice(0, 4),
-    pos: (info.tr.dict && info.tr.dict[0]) ? posRu(info.tr.dict[0].pos) : (lk.isNoun ? 'существительное' : ''),
+    id: uid(), type: 'word', lemma, article, plural: ctx || ph ? '' : lk.plural, lang: docLang(R.doc), tl,
+    de, ru,
+    alt: (info.tr.dict || []).flatMap((d) => d.terms).filter((t) => t && t !== ru).slice(0, 4),
+    pos,
     parts: lk.parts.map((p) => p.text), abbr: lk.abbr ? lk.abbr.full : '',
     sentence: info.sentence, forms: [...new Set([norm(info.raw), norm(lemma), lk.plural ? norm(lk.plural) : ''])].filter(Boolean),
     docId: R.doc.id, pageN: R.idx + 1, topic: R.doc.topic, set: setNoFor(R.doc.topic), created: Date.now(), srs: newSrs()
@@ -982,8 +1086,8 @@ async function saveSentence() {
   const ex = S.cards.find((c) => c.type === 'sentence' && c.de === info.sentence);
   if (ex) { await db.del('cards', ex.id); S.cards = S.cards.filter((c) => c !== ex); toast('Предложение удалено из карточек'); drawPop(); return; }
   let ru = R.sentRu;
-  if (!ru) { try { ru = (await translate(info.sentence)).tr; } catch (e) { toast('Нет перевода: проверь интернет'); return; } }
-  const card = { id: uid(), type: 'sentence', de: info.sentence, ru, forms: [], sentence: info.sentence, docId: R.doc.id, pageN: R.idx + 1, topic: R.doc.topic, set: setNoFor(R.doc.topic), created: Date.now(), srs: newSrs() };
+  if (!ru) { try { ru = (await translate(info.sentence, trOpts(R.doc))).tr; } catch (e) { toast('Нет перевода: проверь интернет'); return; } }
+  const card = { id: uid(), type: 'sentence', lang: docLang(R.doc), tl: nativeL(), de: info.sentence, ru, forms: [], sentence: info.sentence, docId: R.doc.id, pageN: R.idx + 1, topic: R.doc.topic, set: setNoFor(R.doc.topic), created: Date.now(), srs: newSrs() };
   S.cards.push(card); await db.put('cards', card);
   toast('Предложение сохранено'); drawPop();
 }
@@ -991,7 +1095,7 @@ async function popTranslate() {
   const R = S.reader; R.popTr = !R.popTr; drawPop();
   if (R.popTr && !R.sentRu) {
     const s = R.info ? R.info.sentence : sentenceOf(R.page, R.page.words[R.sel]);
-    try { R.sentRu = (await translate(s)).tr; } catch (e) { R.sentRu = 'Нет перевода: проверь интернет'; }
+    try { R.sentRu = (await translate(s, trOpts(R.doc))).tr; } catch (e) { R.sentRu = 'Нет перевода: проверь интернет'; }
     drawPop();
   }
 }
@@ -1001,7 +1105,7 @@ async function popExplain() {
     const s = R.info ? R.info.sentence : sentenceOf(R.page, R.page.words[R.sel]);
     if (!S.settings.geminiKey) { R.exText = 'Нужен бесплатный ключ Gemini: Библиотека → ⚙︎ Настройки.'; drawPop(); return; }
     const word = R.info ? (R.info.lk.isNoun ? R.info.lk.lemma : R.info.lk.word) : (R.page.words[R.sel].full || R.page.words[R.sel].t);
-    try { R.exText = await explain(s, word, S.settings.geminiKey, S.settings.model); } catch (e) { R.exText = 'Не получилось: ' + e.message; }
+    try { R.exText = await explain(s, word, S.settings.geminiKey, S.settings.model, docLang(R.doc), nativeL()); } catch (e) { R.exText = 'Не получилось: ' + e.message; }
     drawPop();
   }
 }
@@ -1015,7 +1119,7 @@ function wordSheet() {
     <div style="display:flex;align-items:flex-start;gap:8px"><div style="flex:1;min-width:0">
       <div class="kind">${esc([lk.abbr ? 'сокращение' : '', lk.isNoun ? 'существительное' : '', lk.parts.length > 1 ? 'составное' : ''].filter(Boolean).join(' · ') || 'слово')}</div>
       <div class="head" lang="de">${esc(head)}</div></div>
-      <button class="icon-btn" data-act="say" data-t="${esc(lk.isNoun ? (lk.article + ' ' + lk.lemma) : lk.word)}" aria-label="Озвучить" style="background:var(--accent-soft);color:var(--accent-ink)">${I.speak}</button></div>
+      <button class="icon-btn" data-act="say" data-t="${esc(lk.isNoun ? (lk.article + ' ' + lk.lemma) : lk.word)}" data-lang="${TTS[docLang(S.reader && S.reader.doc)]}" aria-label="Озвучить" style="background:var(--accent-soft);color:var(--accent-ink)">${I.speak}</button></div>
     ${lk.plural ? `<div class="muted" style="margin-top:4px">мн. ч.: die ${esc(lk.plural)}</div>` : ''}
     <div style="font-size:18px;font-weight:500;margin-top:10px">${esc(lk.abbr ? lk.abbr.ru : info.tr.tr)}</div>
     ${lk.abbr ? `<div class="infobox">Полностью: <b lang="de">${esc(lk.abbr.full)}</b></div>` : ''}
@@ -1036,7 +1140,7 @@ function renderStudy() {
   const de = S.settings.dir === 'de';
   $app.innerHTML = `<div class="screen">
     <div class="head"><div class="wrap" style="gap:0"><h1>Учёба</h1>
-      <button class="dirbtn" data-act="dir"><span>${de ? 'Deutsch' : 'Русский'}</span>${I.tr}<span>${de ? 'Русский' : 'Deutsch'}</span></button>
+      <button class="dirbtn" data-act="dir" translate="no"><span>${de ? NAT_NAME[learnL()] : NAT_NAME[nativeL()]}</span>${I.tr}<span>${de ? NAT_NAME[nativeL()] : NAT_NAME[learnL()]}</span></button>
       <div class="muted" style="text-align:center;margin-top:6px">Показывать слово на этом языке и спрашивать перевод</div></div></div>
     <div class="scroll"><div class="wrap" style="gap:10px">
       ${ss.length ? ss.map((s) => {
@@ -1085,7 +1189,7 @@ function play(mode, key, cardsOverride) {
   else if (mode === 'review') q = shuffle(pool.filter((c) => isDue(c)));
   else if (mode === 'check') q = shuffle(pool.filter(isLearned)).slice(0, 25);
   else if (mode === 'recall') q = shuffle(pool).slice(0, 20);
-  else if (mode === 'artikel') q = shuffle(pool.filter((c) => c.article)).slice(0, 20);
+  else if (mode === 'artikel') q = shuffle(pool.filter((c) => c.article && cardLang(c) === 'de')).slice(0, 20);
   else if (mode === 'pairs') q = shuffle(pool.filter((c) => c.type === 'word')).slice(0, 25);
   else if (mode === 'guess' || mode === 'exam') q = shuffle(pool).slice(0, mode === 'exam' ? 40 : 20);
   else q = pool;
@@ -1113,7 +1217,7 @@ function renderGame() {
   if (G.mode === 'list') {
     body = `<div class="scroll"><div class="wrap"><div class="section wordlist">${G.pool.map((c) => {
       const lv = Math.min(1, (c.srs?.interval || 0) / 21);
-      return `<div class="wl"><span class="bar"><i style="height:${lv * 100}%"></i></span><div style="flex:1;min-width:0"><div lang="de" style="font-weight:500">${esc(c.de)}</div><div class="muted">${esc(c.ru)}</div></div><button class="icon-btn" data-act="say" data-t="${esc(c.de)}" aria-label="Озвучить">${I.speak}</button></div>`;
+      return `<div class="wl"><span class="bar"><i style="height:${lv * 100}%"></i></span><div style="flex:1;min-width:0"><div lang="de" style="font-weight:500">${esc(c.de)}</div><div class="muted">${esc(c.ru)}</div></div><button class="icon-btn" data-act="say" data-t="${esc(c.de)}" data-lang="${TTS[cardLang(c)]}" aria-label="Озвучить">${I.speak}</button></div>`;
     }).join('')}</div></div></div>`;
   } else if (G.i >= G.q.length && G.mode !== 'pairs' || G.mode === 'pairs' && G.finished) {
     const wrong = G.errors;
@@ -1125,9 +1229,9 @@ function renderGame() {
     const c = G.q[G.i];
     body = `<div class="flash"><button class="flashcard" data-act="flip">
       <div class="big" lang="${S.settings.dir === 'de' ? 'de' : 'ru'}">${esc(front(c))}</div>
-      ${G.flipped ? `<div style="font-size:20px;font-weight:500" lang="${S.settings.dir === 'de' ? 'ru' : 'de'}">${esc(backOf(c))}</div>${c.plural ? `<div class="small" lang="de">мн. ч.: die ${esc(c.plural)}</div>` : ''}${c.type === 'word' && c.sentence ? `<div class="small" lang="de" style="font-style:italic">${esc(c.sentence)}</div>` : ''}` : '<div class="small">нажми, чтобы перевернуть</div>'}
+      ${G.flipped ? `<div translate="no" style="font-size:20px;font-weight:500" lang="${S.settings.dir === 'de' ? 'ru' : 'de'}">${esc(backOf(c))}</div>${c.plural ? `<div class="small" lang="de">мн. ч.: die ${esc(c.plural)}</div>` : ''}${c.type === 'word' && c.sentence ? `<div class="small" lang="de" style="font-style:italic">${esc(c.sentence)}</div>` : ''}` : '<div class="small">нажми, чтобы перевернуть</div>'}
     </button>
-    <button class="icon-btn" data-act="say" data-t="${esc(c.de)}" aria-label="Озвучить по-немецки" style="background:#fff">${I.speak}</button>
+    <button class="icon-btn" data-act="say" data-t="${esc(c.de)}" data-lang="${TTS[cardLang(c)]}" aria-label="Озвучить" style="background:#fff">${I.speak}</button>
     ${G.flipped ? `<div class="grades"><button class="g0" data-act="g" data-g="0">Не помню</button><button class="g1" data-act="g" data-g="1">Трудно</button><button class="g2" data-act="g" data-g="2">Помню</button><button class="g3" data-act="g" data-g="3">Легко</button></div>` : `<button class="btn" data-act="flip" style="min-width:220px">Показать ответ</button>`}</div>`;
   } else if (G.mode === 'guess' || G.mode === 'exam') {
     const c = G.q[G.i];
@@ -1155,7 +1259,7 @@ function renderGame() {
     body = `<div class="pairs">${R.cells.map((cell, k) => `<button class="pc" data-act="pc" data-k="${k}" data-st="${cell.st}" lang="${cell.side === 'de' ? 'de' : 'ru'}">${esc(cell.text)}</button>`).join('')}</div>`;
   } else if (G.mode === 'auto') {
     const c = G.q[G.i];
-    body = `<div class="flash"><div class="flashcard"><div class="big" lang="de">${esc(c.de)}</div><div style="font-size:20px">${G.showRu ? esc(c.ru) : '&nbsp;'}</div></div>
+    body = `<div class="flash"><div class="flashcard"><div class="big" lang="de">${esc(c.de)}</div><div translate="no" style="font-size:20px">${G.showRu ? esc(c.ru) : '&nbsp;'}</div></div>
       <button class="btn dark" data-act="game-exit" style="min-width:200px">Стоп</button></div>`;
   }
   $app.innerHTML = `<div class="screen game">${top}${body}</div>`;
@@ -1198,10 +1302,10 @@ async function runAutoplay() {
   while (!autoStop && S.game === G) {
     if (G.i >= G.q.length) G.i = 0;
     const c = G.q[G.i]; G.showRu = false; renderGame();
-    await speak(c.de, 'de-DE'); if (autoStop) break;
+    await speak(c.de, TTS[cardLang(c)]); if (autoStop) break;
     await new Promise((r) => setTimeout(r, 1500)); if (autoStop) break;
     G.showRu = true; renderGame();
-    await speak(c.ru, 'ru-RU'); if (autoStop) break;
+    await speak(c.ru, TTS[cardTl(c)]); if (autoStop) break;
     await new Promise((r) => setTimeout(r, 1800));
     G.i++;
   }
@@ -1223,9 +1327,9 @@ function cardSheet(id) {
   const c = S.cards.find((x) => x.id === id); if (!c) return;
   const doc = S.docs.find((d) => d.id === c.docId);
   openModal(`<div class="wordsheet" lang="ru"><div style="display:flex;gap:8px;align-items:flex-start"><div style="flex:1;min-width:0"><div class="kind">${esc(c.type === 'sentence' ? 'предложение' : (c.pos || 'слово'))} · ${esc(c.topic)} ${c.set}</div><div class="head" lang="de" style="font-size:${c.type === 'sentence' ? 17 : 22}px">${esc(c.de)}</div></div>
-    <button class="icon-btn" data-act="say" data-t="${esc(c.de)}" aria-label="Озвучить" style="background:var(--accent-soft);color:var(--accent-ink)">${I.speak}</button></div>
+    <button class="icon-btn" data-act="say" data-t="${esc(c.de)}" data-lang="${TTS[cardLang(c)]}" aria-label="Озвучить" style="background:var(--accent-soft);color:var(--accent-ink)">${I.speak}</button></div>
     ${c.plural ? `<div class="muted" style="margin-top:4px">мн. ч.: die ${esc(c.plural)}</div>` : ''}
-    <div style="font-size:17px;font-weight:500;margin-top:10px">${esc(c.ru)}</div>
+    <div translate="no" style="font-size:17px;font-weight:500;margin-top:10px">${esc(c.ru)}</div>
     ${c.alt && c.alt.length ? `<div class="muted" style="margin-top:4px">также: ${esc(c.alt.join(', '))}</div>` : ''}
     ${c.abbr ? `<div class="infobox">Полностью: <b lang="de">${esc(c.abbr)}</b></div>` : ''}
     ${c.parts && c.parts.length > 1 ? `<div class="chips">${c.parts.map((p) => `<span class="chip" lang="de">${esc(p)}</span>`).join('<span class="muted" style="align-self:center">+</span>')}</div>` : ''}
@@ -1237,57 +1341,70 @@ function cardSheet(id) {
 // ============ НАСТРОЙКИ ============
 function voiceOptions(lang, cur) {
   const list = voices.filter((v) => v.lang && v.lang.toLowerCase().startsWith(lang));
-  const auto = pickVoice(lang === 'de' ? 'de-DE' : 'ru-RU');
+  const auto = pickVoice(TTS[lang] || lang);
   return `<option value="">Автоматически${auto ? ' (' + esc(auto.name) + ')' : ''}</option>` + list.map((v) => `<option ${v.name === cur ? 'selected' : ''}>${esc(v.name)}</option>`).join('');
 }
+const LNAME = { de: 'Немецкий', en: 'Английский', ru: 'Русский', uk: 'Українська' };
+const NAT_NAME = { de: 'Deutsch', en: 'English', ru: 'Русский', uk: 'Українська' };
+const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
+const sec = (title, body, id) => `<section class="section st-sec"${id ? ` id="${id}"` : ''}><h2>${title}</h2>${body}</section>`;
 function renderSettings() {
-  const st = S.settings;
+  const st = S.settings, L = learnL(), N = nativeL();
+  const neuralSel = (l, key) => `<select data-set="bookVoices.${l}">${NVOICES[l].map((v) => opt(v.id, bookVoice(l), v.name)).join('')}</select>`;
   $app.innerHTML = `<div class="screen"><div class="rhead"><button class="icon-btn" data-act="nav" data-v="library" aria-label="Назад">${I.back}</button><div class="title">Настройки</div></div>
     <div class="scroll"><div class="wrap">
-      <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
-        <h2>«Объяснить проще» (Gemini)</h2>
-        <div class="muted">Бесплатный ключ: aistudio.google.com → Get API key. ${cloud.user ? 'Ключ хранится в вашем аккаунте и появится на всех ваших устройствах.' : 'Ключ хранится только на этом устройстве.'}</div>
-        <label class="f">Ключ API<input type="password" id="stKey" value="${esc(st.geminiKey)}" autocomplete="off"></label>
-        <label class="f">Модель<input type="text" id="stModel" value="${esc(st.model)}"></label>
-      </section>
-      <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
-        <h2>Озвучка</h2>
-        <label class="f">Голос для слов и фрагментов<select id="stTts"><option value="system" ${!st.tts || st.tts === 'system' ? 'selected' : ''}>Голос устройства (бесплатно, без интернета)</option>${neuralOk() ? `<option value="neural" ${st.tts === 'neural' ? 'selected' : ''}>Нейроголос Piper (бесплатно, скачивается один раз)</option>` : ''}<option value="gemini" ${st.tts === 'gemini' ? 'selected' : ''}>Gemini — самый естественный (нужен ключ выше, есть лимит)</option></select></label>
-        <label class="f">Немецкий голос устройства<select id="stVoiceDe">${voiceOptions('de', st.voiceDe)}</select></label>
-        <label class="f">Русский голос устройства<select id="stVoiceRu">${voiceOptions('ru', st.voiceRu)}</select></label>
-        <div class="muted">Лучше всего звучат голоса с пометкой Premium или Enhanced. На Mac их можно скачать: Системные настройки → Доступность → Читание и речь → Системный голос → Управлять голосами → Deutsch.</div>
-        <button class="btn ghost small" data-act="tts-test">Проверить: «der Sicherungsbereich»</button>
-      </section>
-      <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
-        <h2>Чтение книг вслух</h2>
-        <label class="f">Чем читать<select id="stBookEng"><option value="neural" ${st.bookEngine !== 'system' ? 'selected' : ''}>Нейроголос Piper — играет и с выключенным экраном</option><option value="system" ${st.bookEngine === 'system' ? 'selected' : ''}>Голос устройства — только при включённом экране</option></select></label>
-        <label class="f">Нейроголос для немецких книг<select id="stBookDe">${NVOICES.de.map((v) => `<option value="${v.id}" ${bookVoice('de') === v.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>
-        <label class="f">Нейроголос для русских книг<select id="stBookRu">${NVOICES.ru.map((v) => `<option value="${v.id}" ${bookVoice('ru') === v.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>
-        <div class="muted">Нейроголос работает прямо на устройстве, бесплатно и без лимитов. Голос скачивается один раз при первом чтении. Его же можно выбрать выше для озвучки слов.</div>
-      </section>
-      <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
-        <h2>Наборы</h2>
-        <label class="f">Слов в наборе (новый набор начинается автоматически)<select id="stSize">${[100, 150, 200].map((n) => `<option ${n === st.setSize ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-      </section>
-      <button class="btn" data-act="st-save">Сохранить</button>
-      <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px" id="notifySec">${notifyHtml()}</section>
-      <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
-        <h2>Аккаунт и синхронизация</h2>
-        ${cloud.user ? `<div>Вы вошли как <b>${esc(cloud.user.email)}</b></div>
+      <div class="muted" style="text-align:center;margin:-4px 0 2px">Изменения сохраняются сразу</div>
+      ${sec('Язык', `
+        <label class="f">Язык меню<select data-set="ui">${opt('ru', uiLang(), 'Русский')}${opt('uk', uiLang(), 'Українська')}${opt('en', uiLang(), 'English')}${opt('de', uiLang(), 'Deutsch')}</select></label>
+        <label class="f">Изучаю<select data-set="learn">${opt('de', L, 'Немецкий')}${opt('en', L, 'Английский')}</select></label>
+        <div class="muted">Для новых фото и PDF. Язык книги определяется сам.</div>
+        <label class="f">Переводить на<select data-set="native">${opt('ru', N, 'Русский')}${opt('uk', N, 'Українська')}</select></label>`)}
+      ${sec('Перевод и ИИ-помощник', `
+        <label class="tgl"><input type="checkbox" data-set="ctxGemini" ${st.ctxGemini !== false ? 'checked' : ''}><span>Переводить слово с учётом всего предложения (Gemini)<small>Видит отделяемые приставки, фразовые глаголы и устойчивые выражения. Без ключа приложение само ищет приставку в конце предложения.</small></span></label>
+        <label class="f">Ключ Gemini API<input type="password" data-set="geminiKey" value="${esc(st.geminiKey)}" autocomplete="off" placeholder="бесплатно: aistudio.google.com → Get API key"></label>
+        <div class="muted">${cloud.user ? 'Ключ хранится в вашем аккаунте и появится на всех ваших устройствах.' : 'Ключ хранится только на этом устройстве.'} Нужен для «Объяснить проще», перевода по контексту и голоса Gemini.</div>
+        <details class="adv"><summary>Модель</summary><label class="f">Модель Gemini<input type="text" data-set="model" value="${esc(st.model)}"></label></details>`)}
+      ${sec('Озвучка слов и фрагментов', `
+        <label class="f">Голос<select data-set="tts">${opt('system', st.tts || 'system', 'Голос устройства (бесплатно, без интернета)')}${neuralOk() ? opt('neural', st.tts, 'Нейроголос Piper (бесплатно, скачивается один раз)') : ''}${opt('gemini', st.tts, 'Gemini — самый естественный (нужен ключ, есть лимит)')}</select></label>
+        ${st.tts === 'neural' ? `<label class="f">Нейроголос: ${LNAME[L].toLowerCase()}${neuralSel(L)}</label><label class="f">Нейроголос: ${LNAME[N].toLowerCase()}${neuralSel(N)}</label>` : st.tts === 'gemini' ? '' : `
+        <label class="f">Голос устройства: ${LNAME[L].toLowerCase()}<select data-set="voices.${L}">${voiceOptions(L, voicePref(L))}</select></label>
+        <label class="f">Голос устройства: ${LNAME[N].toLowerCase()}<select data-set="voices.${N}">${voiceOptions(N, voicePref(N))}</select></label>
+        <div class="muted">Лучше звучат голоса с пометкой Premium или Enhanced. На Mac: Системные настройки → Универсальный доступ → Устная речь → Системный голос → Управлять голосами.</div>`}
+        <button class="btn ghost small" data-act="tts-test">Проверить голос</button>`)}
+      ${sec('Чтение книг вслух', `
+        <label class="f">Чем читать<select data-set="bookEngine">${opt('neural', st.bookEngine === 'system' ? 'system' : 'neural', 'Нейроголос Piper — играет и с выключенным экраном')}${opt('system', st.bookEngine === 'system' ? 'system' : 'neural', 'Голос устройства — только при включённом экране')}</select></label>
+        ${['de', 'en', 'ru', 'uk'].map((l) => `<label class="f">Книги: ${LNAME[l].toLowerCase()}${neuralSel(l)}</label>`).join('')}
+        <div class="muted">Нейроголос работает прямо на устройстве, бесплатно и без лимитов. Каждый голос скачивается один раз. Голос можно поменять и прямо во время чтения — кнопкой ⚙ в плеере.</div>`)}
+      ${sec('Учёба', `<label class="f">Слов в наборе (новый набор начинается автоматически)<select data-set="setSize" data-num="1">${[100, 150, 200].map((n) => opt(String(n), String(st.setSize), String(n))).join('')}</select></label>`)}
+      <section class="section st-sec" id="notifySec">${notifyHtml()}</section>
+      ${sec('Аккаунт и синхронизация', cloud.user ? `<div>Вы вошли как <b translate="no">${esc(cloud.user.email)}</b></div>
         <div class="muted" id="syncSt">${syncText()}</div>
-        <button class="btn" data-act="sync">Синхронизировать сейчас</button>
-        <button class="btn ghost small" data-act="logout">Выйти из аккаунта</button>` : `<div class="muted">Вы не вошли: слова и документы хранятся только на этом устройстве. Войдите, чтобы они были одинаковыми на телефоне, планшете и компьютере.</div>
-        <button class="btn" data-act="nav" data-v="auth">Войти или создать аккаунт</button>`}
-      </section>
-      <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
-        <h2>Резервная копия</h2>
-        <div class="muted">Можно дополнительно сохранить слова файлом: скачать здесь и при необходимости загрузить обратно.</div>
-        <div class="row2"><button class="btn ghost small" data-act="export">Скачать слова</button><button class="btn ghost small" data-act="pick" data-input="fileBackup">Загрузить файл</button></div>
-      </section>
-      <div class="muted" style="text-align:center">Данные существительных: Wiktionary (CC BY-SA). Распознавание текста: Tesseract.</div>
+        <div class="row2"><button class="btn ghost small" data-act="sync">Синхронизировать</button><button class="btn ghost small" data-act="logout">Выйти</button></div>` : `<div class="muted">Вы не вошли: слова и документы хранятся только на этом устройстве. Войдите, чтобы они были одинаковыми на телефоне, планшете и компьютере.</div>
+        <button class="btn" data-act="nav" data-v="auth">Войти или создать аккаунт</button>`)}
+      ${sec('Резервная копия', `<div class="muted">Можно дополнительно сохранить слова файлом: скачать здесь и при необходимости загрузить обратно.</div>
+        <div class="row2"><button class="btn ghost small" data-act="export">Скачать слова</button><button class="btn ghost small" data-act="pick" data-input="fileBackup">Загрузить файл</button></div>`)}
+      <div class="muted" style="text-align:center">Данные существительных: Wiktionary (CC BY-SA). Распознавание текста: Tesseract. Нейроголоса: Piper.</div>
     </div></div></div>`;
   updateNotifySec();
 }
+// автосохранение настроек: любое поле с data-set
+async function settingChanged(el) {
+  const path = el.dataset.set.split('.');
+  let v = el.type === 'checkbox' ? el.checked : el.value;
+  if (el.dataset.num) v = +v;
+  if (path[0] === 'geminiKey' || path[0] === 'model') v = String(v).trim();
+  if (path[0] === 'model' && !v) v = 'gemini-flash-lite-latest';
+  if (path.length === 2) { S.settings[path[0]] = { ...(S.settings[path[0]] || {}), [path[1]]: v }; }
+  else S.settings[path[0]] = v;
+  await saveSettings();
+  if (path[0] === 'ui') { setUiLang(v); return S.view === 'auth' ? renderAuth() : renderSettings(); }
+  if (path[0] === 'tts') return renderSettings();
+  if (path[0] === 'bookEngine' || path[0] === 'bookVoices' || (path[0] === 'voices' && player && player.engine === 'system')) { if (player && player.active) player.applyVoice(); if (path[0] === 'bookEngine' && $modal.innerHTML) playerSheet(); }
+  if (el.type !== 'password' && el.type !== 'text') toast('Сохранено');
+}
+let setT = 0;
+document.addEventListener('change', (e) => { const el = e.target.closest && e.target.closest('[data-set]'); if (el) settingChanged(el); });
+document.addEventListener('input', (e) => { const el = e.target.closest && e.target.closest('input[data-set]'); if (el && (el.type === 'text' || el.type === 'password')) { clearTimeout(setT); setT = setTimeout(() => settingChanged(el), 600); } });
 
 // ---------- напоминания ----------
 const nTimes = () => (Array.isArray(S.settings.notifyTimes) && S.settings.notifyTimes.length ? S.settings.notifyTimes : notify.DEFAULT_TIMES);
@@ -1362,9 +1479,11 @@ document.addEventListener('click', async (e) => {
   if (a === 'pl-prev') return player && player.prev();
   if (a === 'pl-next') return player && player.next();
   if (a === 'pl-stop') { if (player) player.stop(); return; }
+  if (a === 'pl-set') return playerSheet();
+  if (a === 'pl-speed') { if (player) player.setRate(+el.dataset.r); return playerSheet(); }
   if (a === 'pl-rate') { const rs = [0.75, 1, 1.25, 1.5]; return player && player.setRate(rs[(rs.indexOf(player.rate) + 1) % rs.length]); }
   if (a === 'rng-save') return saveRange();
-  if (a === 'rng-speak') return R && R.rng && speak(R.rng.text, 'de-DE');
+  if (a === 'rng-speak') return R && R.rng && speak(R.rng.text, TTS[docLang(R.doc)]);
   if (a === 'rng-close') return clearRange();
   if (a === 'book-go') return bookGo();
   if (a === 'tr-all') return translateAll();
@@ -1374,7 +1493,7 @@ document.addEventListener('click', async (e) => {
   if (a === 'pop-savesent') return saveSentence();
   if (a === 'pop-tr') return popTranslate();
   if (a === 'pop-ex') return popExplain();
-  if (a === 'pop-speak') { const w = R.page.words[R.sel]; return speak(R.info && R.info.lk.isNoun ? R.info.lk.article + ' ' + R.info.lk.lemma : (w.full || w.t)); }
+  if (a === 'pop-speak') { const w = R.page.words[R.sel]; const ctx = R.info && R.info.ctx; return speak(ctx && ctx.base ? ctx.base : R.info && R.info.lk.isNoun ? R.info.lk.article + ' ' + R.info.lk.lemma : (w.full || w.t), TTS[docLang(R.doc)]); }
   if (a === 'pop-more') return wordSheet();
   if (a === 'say') return speak(el.dataset.t, el.dataset.lang || 'de-DE');
   // учёба
@@ -1396,8 +1515,7 @@ document.addEventListener('click', async (e) => {
   if (a === 'card-del') { if (!confirm('Удалить карточку?')) return; await db.del('cards', el.dataset.id); S.cards = S.cards.filter((c) => c.id !== el.dataset.id); closeModal(); return render(); }
   if (a === 'goto-src') { const c = S.cards.find((x) => x.id === el.dataset.id); closeModal(); return openDoc(c.docId, (c.pageN || 1) - 1); }
   // настройки
-  if (a === 'st-save') { S.settings.geminiKey = document.getElementById('stKey').value.trim(); S.settings.model = document.getElementById('stModel').value.trim() || 'gemini-flash-lite-latest'; S.settings.setSize = +document.getElementById('stSize').value; S.settings.tts = document.getElementById('stTts').value; S.settings.voiceDe = document.getElementById('stVoiceDe').value; S.settings.voiceRu = document.getElementById('stVoiceRu').value; S.settings.bookEngine = document.getElementById('stBookEng').value; S.settings.bookVoiceDe = document.getElementById('stBookDe').value; S.settings.bookVoiceRu = document.getElementById('stBookRu').value; await saveSettings(); return toast('Сохранено'); }
-  if (a === 'tts-test') { S.settings.tts = document.getElementById('stTts').value; S.settings.bookVoiceDe = document.getElementById('stBookDe').value; if (S.settings.tts === 'neural') toast('Первый раз голос скачивается — подождите немного'); S.settings.voiceDe = document.getElementById('stVoiceDe').value; S.settings.geminiKey = document.getElementById('stKey').value.trim(); return speak('der Sicherungsbereich', 'de-DE'); }
+  if (a === 'tts-test') { if (S.settings.tts === 'neural') toast('Первый раз голос скачивается — подождите немного'); const L = learnL(); return speak(L === 'en' ? 'the circuit breaker' : 'der Sicherungsbereich', TTS[L]); }
   if (a === 'n-hour') {
     const h = +el.dataset.h, t = [...nTimes()];
     const next = t.includes(h) ? t.filter((x) => x !== h) : [...t, h].sort((x, y) => x - y);
@@ -1473,6 +1591,7 @@ function renderAuth() {
       ${m === 'in' ? '<button class="linkbtn" data-act="auth-forgot" type="button">Забыли пароль?</button>' : ''}
     </form>
     <button class="linkbtn muted" data-act="auth-guest">Продолжить без аккаунта</button>
+    <select class="langpick" data-set="ui" aria-label="Язык меню" translate="no">${[['ru', 'Русский'], ['uk', 'Українська'], ['en', 'English'], ['de', 'Deutsch']].map(([v, n]) => `<option value="${v}" ${uiLang() === v ? 'selected' : ''}>${n}</option>`).join('')}</select>
   </div></div></div>`;
 }
 function authMsg(t, ok) { const el = document.getElementById('auMsg'); if (el) { el.textContent = t; el.classList.toggle('ok', !!ok); } }
@@ -1505,7 +1624,7 @@ function mergeList(cur, fresh, keep = () => false) {
   return fresh.map((f) => { const o = m.get(f.id); if (!o) return f; if (keep(o)) return o; Object.keys(o).forEach((k) => { if (!(k in f)) delete o[k]; }); return Object.assign(o, f); });
 }
 async function onPulled(changed) {
-  if (changed.has('kv')) { const st = await db.kvGet('settings'); if (st) Object.assign(S.settings, st); }
+  if (changed.has('kv')) { const st = await db.kvGet('settings'); if (st) { const was = uiLang(); Object.assign(S.settings, st); if (uiLang() !== was) { setUiLang(uiLang()); render(); } } }
   if (changed.has('docs')) S.docs = mergeList(S.docs, await db.all('docs'), (d) => S.processing[d.id] && S.processing[d.id].done < S.processing[d.id].total);
   if (changed.has('cards')) S.cards = mergeList(S.cards, await db.all('cards'));
   if (['library', 'study', 'words'].includes(S.view) && !$modal.innerHTML) render();
@@ -1523,6 +1642,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   try { user = await cloudInit({ onPulled, onRecovery, beforeSignOut: () => notify.disable(), onStatus: () => { const el = document.getElementById('syncSt'); if (el) el.textContent = syncText(); } }); } catch (e) { console.warn('cloud', e); }
   if (user) await loadAll();
   else if (!(await db.kvGet('guest'))) S.view = 'auth';
+  setLang(uiLang()); startObserver();
   if (location.hash === '#study' && S.view !== 'auth') { S.view = 'study'; history.replaceState(null, '', location.pathname); }
   notify.isOn().then((on) => { S._notifyOn = on; if (on) notify.refresh(nTimes()); }).catch(() => {});
   render();

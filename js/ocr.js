@@ -2,20 +2,23 @@
 import { detectRules, buildBlocks } from './layout.js';
 
 const MAX_W = 1800;
-let workerP = null;
+const workers = {};
+let curProgress = null;
 
-function getWorker(onProgress) {
-  if (!workerP) {
-    workerP = window.Tesseract.createWorker('deu', 1, {
+function getWorker(onProgress, lang = 'de') {
+  const code = lang === 'en' ? 'eng' : 'deu';
+  curProgress = onProgress;
+  if (!workers[code]) {
+    workers[code] = window.Tesseract.createWorker(code, 1, {
       workerPath: './vendor/tjs/worker.min.js',
       corePath: './vendor/core',
-      langPath: './vendor/deu',
+      langPath: './vendor/tessdata',
       gzip: true,
       workerBlobURL: false,
-      logger: (m) => { if (onProgress && m.status === 'recognizing text') onProgress(m.progress); }
+      logger: (m) => { if (curProgress && m.status === 'recognizing text') curProgress(m.progress); }
     }).then(async (w) => { await w.setParameters({ preserve_interword_spaces: '1' }); return w; });
   }
-  return workerP;
+  return workers[code];
 }
 
 function canvasFrom(source, w, h) {
@@ -96,7 +99,7 @@ export async function openPdf(file) {
   };
 }
 
-export async function analyzeCanvas(canvas, onProgress) {
+export async function analyzeCanvas(canvas, onProgress, lang = 'de') {
   const W = canvas.width, H = canvas.height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const img = ctx.getImageData(0, 0, W, H).data;
@@ -106,12 +109,12 @@ export async function analyzeCanvas(canvas, onProgress) {
   let lines;
   if (canvas._lines) lines = canvas._lines.map((l) => l.map(({ t, x, y, w, h }) => ({ t, x, y, w, h })));
   else {
-    const worker = await getWorker(onProgress);
+    const worker = await getWorker(onProgress, lang);
     const { data } = await worker.recognize(canvas, {}, { blocks: true });
     lines = (data.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines))
       .map((l) => l.words.filter((w) => w.confidence > 20).map((w) => ({ t: w.text, x: w.bbox.x0, y: w.bbox.y0, w: w.bbox.x1 - w.bbox.x0, h: w.bbox.y1 - w.bbox.y0 })));
   }
   const res = buildBlocks(lines, rules, W, H);
   const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.86));
-  return { w: W, h: H, blob, words: res.words, blocks: res.blocks.filter((b) => b.text.replace(/[^A-Za-zÄÖÜäöüß]/g, '').length >= 3) };
+  return { w: W, h: H, blob, words: res.words, blocks: res.blocks.filter((b) => b.text.replace(/[^A-Za-zÄÖÜäöüßÀ-ÿ]/g, '').length >= 3) };
 }
