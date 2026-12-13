@@ -90,6 +90,8 @@ export async function explain(sentence, word, key, model) {
 // Естественный голос Gemini: модель возвращает звук PCM 24 кГц, 16 бит, моно
 const audioCache = new Map();
 let actx = null;
+let curSrc = null;
+export function stopGemini() { if (curSrc) { try { curSrc.stop(); } catch (e) { /* уже остановлен */ } curSrc = null; } }
 export async function speakGemini(text, key, model, lang) {
   const cacheKey = lang + ':' + text;
   let pcm = audioCache.get(cacheKey);
@@ -115,5 +117,7 @@ export async function speakGemini(text, key, model, lang) {
   const ch = buf.getChannelData(0);
   for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 32768;
   const src = actx.createBufferSource(); src.buffer = buf; src.connect(actx.destination);
+  curSrc = src;
   await new Promise((res) => { src.onended = res; src.start(); });
+  if (curSrc === src) curSrc = null;
 }

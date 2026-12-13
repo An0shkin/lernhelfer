@@ -1,6 +1,8 @@
 import { db, uid } from './db.js';
 import { imageFileToCanvas, openPdf, analyzeCanvas } from './ocr.js';
-import { translate, explain, posRu, speakGemini, geminiText } from './translate.js';
+import { translate, explain, posRu, speakGemini, stopGemini, geminiText } from './translate.js';
+import { BookPlayer } from './player.js';
+import { VOICES as NVOICES, supported as neuralOk, synth as neuralSynth } from './neural.js';
 import { lookup, ready as dictReady } from './dict.js';
 import { grade, newSrs, isNew, isDue, isLearned } from './srs.js';
 import { parseBook, isBookFile } from './books.js';
@@ -43,6 +45,12 @@ const I = {
   dots: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
   navLib: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4z"/><path d="M20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z"/></svg>',
   navStudy: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v12"/></svg>',
+  phones: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="5" height="7" rx="2"/><rect x="16" y="14" width="5" height="7" rx="2"/></svg>',
+  play: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>',
+  pause: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>',
+  skipB: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 6v12a1 1 0 0 1-1.5.86L9.6 13.3a1.5 1.5 0 0 1 0-2.6l8.9-5.56A1 1 0 0 1 20 6z"/></svg>',
+  skipF: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 6v12a1 1 0 0 0 1.5.86l8.9-5.56a1.5 1.5 0 0 0 0-2.6L5.5 5.14A1 1 0 0 0 4 6z"/></svg>',
+  stop: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
   navWords: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>'
 };
 
@@ -56,8 +64,28 @@ function pickVoice(lang) {
   const rank = (v) => (/premium/i.test(v.name) ? 0 : /enhanced|verbessert|улучш|покращ/i.test(v.name) ? 1 : /siri/i.test(v.name) ? 2 : /natural|neural|google/i.test(v.name) ? 3 : 5);
   return same.find((v) => v.name === pref) || [...same].sort((a, b) => rank(a) - rank(b))[0];
 }
+// остановить озвучку слова/фрагмента (чтение книги останавливается отдельно)
+let player = null;
+const wordAudio = new Audio();
+const bookVoice = (lang) => (lang.startsWith('ru') ? S.settings.bookVoiceRu || 'ru_RU-irina-medium' : S.settings.bookVoiceDe || 'de_DE-thorsten-medium');
+function stopSpeak() {
+  if (!(player && player.active && player.engine === 'system') && 'speechSynthesis' in window) speechSynthesis.cancel();
+  stopGemini();
+  try { wordAudio.pause(); } catch (e) { /* пусто */ }
+}
 async function speak(text, lang = 'de-DE') {
   if (!text) return;
+  stopSpeak();
+  if (player && player.playing) player.pause();
+  if (S.settings.tts === 'neural' && neuralOk()) {
+    try {
+      const b = await neuralSynth(bookVoice(lang), text);
+      if (wordAudio.src) URL.revokeObjectURL(wordAudio.src);
+      wordAudio.src = URL.createObjectURL(b);
+      await wordAudio.play();
+      return;
+    } catch (e) { console.warn(e); toast('Нейроголос недоступен, читаю голосом устройства'); }
+  }
   if (S.settings.tts === 'gemini' && S.settings.geminiKey) {
     try { await speakGemini(text, S.settings.geminiKey, S.settings.ttsModel, lang); return; }
     catch (e) { console.warn(e); toast('Голос Gemini недоступен, читаю системным голосом'); }
@@ -135,7 +163,7 @@ const nav = (cur) => `<nav class="nav">
 function openModal(html, cls = '') {
   $modal.innerHTML = `<div class="overlay ${cls}" data-act="modal-bg"><div class="sheet" role="dialog" aria-modal="true"><button class="sheet-x" data-act="modal-close" aria-label="Закрыть">×</button>${cls.includes('center') ? '' : '<div class="grab"></div>'}${html}</div></div>`;
 }
-function closeModal() { $modal.innerHTML = ''; }
+function closeModal() { if ($modal.innerHTML) stopSpeak(); $modal.innerHTML = ''; }
 
 // ============ БИБЛИОТЕКА ============
 function renderLibrary() {
@@ -327,7 +355,7 @@ async function openDoc(id, pageIdx) {
   S.reader = { doc, idx: pageIdx, total: doc.pages, page: null, url: null, zoom: 1, sel: -1, info: null, popTr: false, popEx: false, exText: '', sentRu: '' };
   go('reader');
 }
-function leaveReader() { if (S.reader && S.reader.url) URL.revokeObjectURL(S.reader.url); S.reader = null; }
+function leaveReader() { stopSpeak(); if (player) player.stop(); if (S.reader && S.reader.url) URL.revokeObjectURL(S.reader.url); S.reader = null; }
 
 function renderReader() {
   const R = S.reader;
@@ -335,8 +363,10 @@ function renderReader() {
     <div class="rhead">
       <button class="icon-btn" data-act="nav" data-v="library" aria-label="Назад в библиотеку">${I.back}</button>
       <div class="title">${esc(R.doc.title)}</div>
+      ${R.doc.kind === 'book' ? `<button class="icon-btn" data-act="pl-start" aria-label="Читать вслух" title="Читать вслух" style="color:var(--accent-ink)">${I.phones}</button>` : ''}
       <button class="pill" id="allBtn" data-act="tr-all">${I.tr}<span>Перевести страницу</span></button>
     </div>
+    <div id="plbar"></div>
     <div class="viewport" id="vp"><div class="page" id="pg"></div></div>
     <div class="toolbar" id="tbar">
       <button class="tb" data-act="page" data-d="-1" aria-label="Предыдущая страница">${I.prev}</button>
@@ -348,6 +378,7 @@ function renderReader() {
       <button class="tb" data-act="zoom" data-d="1" aria-label="Увеличить">+</button>
     </div></div>`;
   setupGestures();
+  drawPlayerBar();
   loadPage(R.idx);
 }
 
@@ -415,6 +446,7 @@ function drawTextPage() {
     return `<div class="tpara ${para.h ? 'th' : ''}"><p>${body}</p>${open[para.id] ? `<div class="tru" lang="ru">${para.ru ? esc(para.ru) : '…'}</div>` : ''}</div>`;
   }).join('')}<div id="popHost"></div></div>`;
   paintRange();
+  paintPlayer();
   drawPop();
   const all = P.paras.every((b) => open[b.id]);
   const ab = document.getElementById('allBtn');
@@ -614,6 +646,7 @@ async function pickWord(i) {
   const R = S.reader;
   if (S._swiped && Date.now() - S._swiped < 400) return;
   if (R.rng) { R.rng = null; }
+  stopSpeak();
   if (R.sel === i) { R.sel = -1; drawPage(); return; }
   R.sel = i; R.info = null; R.popTr = false; R.popEx = false; R.exText = ''; R.sentRu = '';
   drawPage();
@@ -626,6 +659,62 @@ async function pickWord(i) {
   if (R.sel !== i || S.reader !== R) return;
   R.info = { lk, tr, sentence: sentenceOf(R.page, w), raw };
   drawPop();
+}
+
+// ---------- чтение книги вслух ----------
+function ensurePlayer() {
+  if (player) return player;
+  player = new BookPlayer({
+    loadPage: async (i) => {
+      const R = S.reader;
+      if (R && R.page && R.idx === i && R.page.kind === 'text' && player && player.doc && player.doc.id === R.doc.id) return R.page;
+      const page = await db.get('pages', player.doc.id + ':' + (i + 1));
+      if (page && page.kind === 'text') prepText(page);
+      return page;
+    },
+    showPage: (i) => { const R = S.reader; if (R && R.doc.id === player.doc.id && R.idx !== i) { R.open = {}; R.rng = null; R.sel = -1; loadPage(i); } },
+    highlight: (pg, sent, word) => { player.hl = sent ? { pg, lo: sent.lo, hi: sent.hi, w: word } : null; paintPlayer(true); },
+    onState: () => drawPlayerBar(),
+    meta: () => ({ title: player.doc.title, author: player.doc.author }),
+    total: () => player.doc.pages,
+    voice: (lang) => ({ engine: S.settings.bookEngine === 'system' ? 'system' : 'neural', voice: bookVoice(lang) }),
+    systemVoice: (lang) => pickVoice(lang),
+    toast,
+  });
+  return player;
+}
+function paintPlayer(scroll) {
+  const R = S.reader; if (!R || !player) return;
+  const h = player.active && player.doc && player.doc.id === R.doc.id && player.hl && player.hl.pg === R.idx ? player.hl : null;
+  document.querySelectorAll('#pgi .tw').forEach((el) => {
+    const i = +el.dataset.i, cur = h && i >= h.lo && i <= h.hi ? (i === h.w ? 'w' : 's') : '';
+    if ((el.dataset.cur || '') !== cur) { if (cur) el.dataset.cur = cur; else delete el.dataset.cur; }
+  });
+  if (scroll && h) {
+    const el = document.querySelector(`#pgi .tw[data-i="${h.w >= 0 ? h.w : h.lo}"]`), vp = document.getElementById('vp');
+    if (el && vp) { const r = el.getBoundingClientRect(), v = vp.getBoundingClientRect(); if (r.top < v.top + 60 || r.bottom > v.bottom - 140) vp.scrollTo({ top: vp.scrollTop + r.top - v.top - v.height * 0.3, behavior: 'smooth' }); }
+  }
+}
+function drawPlayerBar() {
+  const host = document.getElementById('plbar'); if (!host) return;
+  const R = S.reader;
+  if (!player || !player.active || !R || player.doc.id !== R.doc.id) { host.innerHTML = ''; return; }
+  host.innerHTML = `<div class="plbar" role="group" aria-label="Чтение вслух">
+    <button class="pb" data-act="pl-prev" aria-label="Предыдущее предложение">${I.skipB}</button>
+    <button class="pb main" data-act="pl-toggle" aria-label="${player.playing ? 'Пауза' : 'Продолжить'}">${player.playing ? I.pause : I.play}</button>
+    <button class="pb" data-act="pl-next" aria-label="Следующее предложение">${I.skipF}</button>
+    <button class="pb rate" data-act="pl-rate" aria-label="Скорость">${String(player.rate).replace('.', ',')}×</button>
+    <button class="pb" data-act="pl-stop" aria-label="Остановить">${I.stop}</button>
+    ${player.status ? `<div class="plst">${esc(player.status)}</div>` : ''}
+  </div>`;
+}
+async function startReading(fromWord = -1) {
+  const R = S.reader; if (!R || R.doc.kind !== 'book') return;
+  stopSpeak();
+  const p = ensurePlayer();
+  p.doc = R.doc;
+  R.sel = -1; R.rng = null; drawPage();
+  await p.start(R.idx, fromWord);
 }
 
 // ---------- выделение фрагмента: зажать слово и провести пальцем ----------
@@ -689,7 +778,7 @@ async function finishRange() {
   try { r.ru = (await translate(r.text)).tr; } catch (e) { r.err = 'Нет перевода: проверь интернет'; }
   if (S.reader === R && R.rng === r) drawPop();
 }
-function clearRange() { const R = S.reader; if (R && R.rng) { R.rng = null; paintRange(); drawPop(); } }
+function clearRange() { stopSpeak(); const R = S.reader; if (R && R.rng) { R.rng = null; paintRange(); drawPop(); } }
 async function saveRange() {
   const R = S.reader, r = R.rng; if (!r || !r.ru) return;
   const ex = S.cards.find((c) => c.type === 'sentence' && c.de === r.text);
@@ -720,6 +809,7 @@ function drawPop() {
       <button class="pa" data-act="pop-savesent" ${info ? '' : 'disabled'}>${I.lines}${savedS ? 'Предложение сохранено ✓' : 'Сохранить предложение'}</button>
       <button class="pa" data-act="pop-tr">${I.tr}Перевести предложение</button>
       <button class="pa" data-act="pop-ex">${I.bulb}Объяснить проще</button>
+      ${R.doc.kind === 'book' ? `<button class="pa" data-act="pl-here">${I.phones}Читать вслух отсюда</button>` : ''}
       <div style="display:flex;gap:4px;border-top:1px solid var(--dark2);margin-top:4px;padding-top:4px">
         <button class="pa c" data-act="pop-speak">${I.speak}Озвучить</button>
         <button class="pa c" data-act="pop-more" ${info ? '' : 'disabled'}>Подробнее</button>
@@ -1026,11 +1116,18 @@ function renderSettings() {
       </section>
       <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
         <h2>Озвучка</h2>
-        <label class="f">Голос<select id="stTts"><option value="system" ${st.tts !== 'gemini' ? 'selected' : ''}>Голос устройства (бесплатно, без интернета)</option><option value="gemini" ${st.tts === 'gemini' ? 'selected' : ''}>Gemini — естественный голос (нужен ключ выше)</option></select></label>
+        <label class="f">Голос для слов и фрагментов<select id="stTts"><option value="system" ${!st.tts || st.tts === 'system' ? 'selected' : ''}>Голос устройства (бесплатно, без интернета)</option>${neuralOk() ? `<option value="neural" ${st.tts === 'neural' ? 'selected' : ''}>Нейроголос Piper (бесплатно, скачивается один раз)</option>` : ''}<option value="gemini" ${st.tts === 'gemini' ? 'selected' : ''}>Gemini — самый естественный (нужен ключ выше, есть лимит)</option></select></label>
         <label class="f">Немецкий голос устройства<select id="stVoiceDe">${voiceOptions('de', st.voiceDe)}</select></label>
         <label class="f">Русский голос устройства<select id="stVoiceRu">${voiceOptions('ru', st.voiceRu)}</select></label>
         <div class="muted">Лучше всего звучат голоса с пометкой Premium или Enhanced. На Mac их можно скачать: Системные настройки → Доступность → Читание и речь → Системный голос → Управлять голосами → Deutsch.</div>
         <button class="btn ghost small" data-act="tts-test">Проверить: «der Sicherungsbereich»</button>
+      </section>
+      <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
+        <h2>Чтение книг вслух</h2>
+        <label class="f">Чем читать<select id="stBookEng"><option value="neural" ${st.bookEngine !== 'system' ? 'selected' : ''}>Нейроголос Piper — играет и с выключенным экраном</option><option value="system" ${st.bookEngine === 'system' ? 'selected' : ''}>Голос устройства — только при включённом экране</option></select></label>
+        <label class="f">Нейроголос для немецких книг<select id="stBookDe">${NVOICES.de.map((v) => `<option value="${v.id}" ${bookVoice('de') === v.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>
+        <label class="f">Нейроголос для русских книг<select id="stBookRu">${NVOICES.ru.map((v) => `<option value="${v.id}" ${bookVoice('ru') === v.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>
+        <div class="muted">Нейроголос работает прямо на устройстве, бесплатно и без лимитов. Голос скачивается один раз при первом чтении. Его же можно выбрать выше для озвучки слов.</div>
       </section>
       <section class="section" style="padding:16px;display:flex;flex-direction:column;gap:12px">
         <h2>Наборы</h2>
@@ -1078,7 +1175,7 @@ async function updateNotifySec() { S._notifyOn = await notify.isOn().catch(() =>
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]');
   if (S.view === 'reader' && S.reader && !e.target.closest('.pop, .hw, .tw, #modal') && !(S._swiped && Date.now() - S._swiped < 400)) {
-    if (S.reader.sel >= 0) { S.reader.sel = -1; drawPage(); }
+    if (S.reader.sel >= 0) { stopSpeak(); S.reader.sel = -1; drawPage(); }
     if (S.reader.rng) clearRange();
   }
   if (!el) return;
@@ -1109,13 +1206,20 @@ document.addEventListener('click', async (e) => {
   if (a === 'page') return goPage(+el.dataset.d);
   if (a === 'zoom') { const steps = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.25, 1.5, 2, 3, 4]; const z = R.zoom; const nz = +el.dataset.d > 0 ? (steps.find((s) => s > z + 0.01) || 4) : ([...steps].reverse().find((s) => s < z - 0.01) || 0.5); return zoomTo(nz); }
   if (a === 'tg') return toggleGroup(+el.dataset.g);
+  if (a === 'pl-start') { if (player && player.active && player.doc.id === R.doc.id) return player.toggle(); return startReading(); }
+  if (a === 'pl-here') return startReading(R.sel);
+  if (a === 'pl-toggle') return player && player.toggle();
+  if (a === 'pl-prev') return player && player.prev();
+  if (a === 'pl-next') return player && player.next();
+  if (a === 'pl-stop') { if (player) player.stop(); return; }
+  if (a === 'pl-rate') { const rs = [0.75, 1, 1.25, 1.5]; return player && player.setRate(rs[(rs.indexOf(player.rate) + 1) % rs.length]); }
   if (a === 'rng-save') return saveRange();
   if (a === 'rng-speak') return R && R.rng && speak(R.rng.text, 'de-DE');
   if (a === 'rng-close') return clearRange();
   if (a === 'book-go') return bookGo();
   if (a === 'tr-all') return translateAll();
   if (a === 'w') return pickWord(+el.dataset.i);
-  if (a === 'pop-close') { R.sel = -1; return drawPage(); }
+  if (a === 'pop-close') { stopSpeak(); R.sel = -1; return drawPage(); }
   if (a === 'pop-saveword') { await saveWord(); if ($modal.innerHTML) wordSheet(); return; }
   if (a === 'pop-savesent') return saveSentence();
   if (a === 'pop-tr') return popTranslate();
@@ -1142,8 +1246,8 @@ document.addEventListener('click', async (e) => {
   if (a === 'card-del') { if (!confirm('Удалить карточку?')) return; await db.del('cards', el.dataset.id); S.cards = S.cards.filter((c) => c.id !== el.dataset.id); closeModal(); return render(); }
   if (a === 'goto-src') { const c = S.cards.find((x) => x.id === el.dataset.id); closeModal(); return openDoc(c.docId, (c.pageN || 1) - 1); }
   // настройки
-  if (a === 'st-save') { S.settings.geminiKey = document.getElementById('stKey').value.trim(); S.settings.model = document.getElementById('stModel').value.trim() || 'gemini-flash-lite-latest'; S.settings.setSize = +document.getElementById('stSize').value; S.settings.tts = document.getElementById('stTts').value; S.settings.voiceDe = document.getElementById('stVoiceDe').value; S.settings.voiceRu = document.getElementById('stVoiceRu').value; await saveSettings(); return toast('Сохранено'); }
-  if (a === 'tts-test') { S.settings.tts = document.getElementById('stTts').value; S.settings.voiceDe = document.getElementById('stVoiceDe').value; S.settings.geminiKey = document.getElementById('stKey').value.trim(); return speak('der Sicherungsbereich', 'de-DE'); }
+  if (a === 'st-save') { S.settings.geminiKey = document.getElementById('stKey').value.trim(); S.settings.model = document.getElementById('stModel').value.trim() || 'gemini-flash-lite-latest'; S.settings.setSize = +document.getElementById('stSize').value; S.settings.tts = document.getElementById('stTts').value; S.settings.voiceDe = document.getElementById('stVoiceDe').value; S.settings.voiceRu = document.getElementById('stVoiceRu').value; S.settings.bookEngine = document.getElementById('stBookEng').value; S.settings.bookVoiceDe = document.getElementById('stBookDe').value; S.settings.bookVoiceRu = document.getElementById('stBookRu').value; await saveSettings(); return toast('Сохранено'); }
+  if (a === 'tts-test') { S.settings.tts = document.getElementById('stTts').value; S.settings.bookVoiceDe = document.getElementById('stBookDe').value; if (S.settings.tts === 'neural') toast('Первый раз голос скачивается — подождите немного'); S.settings.voiceDe = document.getElementById('stVoiceDe').value; S.settings.geminiKey = document.getElementById('stKey').value.trim(); return speak('der Sicherungsbereich', 'de-DE'); }
   if (a === 'n-hour') {
     const h = +el.dataset.h, t = [...nTimes()];
     const next = t.includes(h) ? t.filter((x) => x !== h) : [...t, h].sort((x, y) => x - y);
@@ -1259,6 +1363,8 @@ async function onPulled(changed) {
 function onRecovery() {
   openModal(`<h3>Новый пароль</h3><label class="f">Придумайте новый пароль<input type="password" id="npw" autocomplete="new-password"></label><div id="npwMsg" class="auth-msg"></div><button class="btn" data-act="newpw-save" style="width:100%;margin-top:12px">Сохранить</button>`, 'center');
 }
+
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') stopSpeak(); });
 
 // ---------- старт ----------
 (async () => {
