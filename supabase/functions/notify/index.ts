@@ -3,12 +3,19 @@
 // Повторный вызов в тот же час ничего не шлёт (last_sent), поэтому открытый адрес безопасен.
 import webpush from 'npm:web-push@3.6.7';
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createECDH } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 
-const VAPID_PUBLIC = 'BK2elg0ljSliYM1TjqAitkCJDyPoTbujV9gSfOifKqoxUl3eBufkB13c3v0IIFB2Xu8Ulwr1Cn_61srWtPc27YM';
+// публичный ключ вычисляется из секретного VAPID_PRIVATE — хранить нужно только его
+function vapidPublic(priv: string) {
+  const ecdh = createECDH('prime256v1');
+  ecdh.setPrivateKey(Buffer.from(priv, 'base64url'));
+  return ecdh.getPublicKey().toString('base64url');
+}
 const cors = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
 };
 function serviceKey() {
   const a = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || Deno.env.get('SUPABASE_SECRET_KEY');
@@ -30,6 +37,10 @@ const plural = (n: number, one: string, few: string, many: string) => {
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  const priv = Deno.env.get('VAPID_PRIVATE');
+  if (!priv) return json({ error: 'На сервере не задан ключ VAPID_PRIVATE' }, 500);
+  const pub = vapidPublic(priv);
+  if (req.method === 'GET') return json({ publicKey: pub });
   const sb = createClient(Deno.env.get('SUPABASE_URL')!, serviceKey() as string, { auth: { persistSession: false } });
   const body = await req.json().catch(() => ({}));
   let onlyUser: string | null = null;
@@ -39,9 +50,7 @@ Deno.serve(async (req) => {
     if (error || !data.user) return json({ error: 'Войдите в аккаунт' }, 403);
     onlyUser = data.user.id; // проверка: только себе
   }
-  const priv = Deno.env.get('VAPID_PRIVATE');
-  if (!priv) return json({ error: 'На сервере не задан ключ VAPID_PRIVATE' }, 500);
-  webpush.setVapidDetails('https://an0shkin.github.io/lernhelfer/', VAPID_PUBLIC, priv);
+  webpush.setVapidDetails('https://an0shkin.github.io/lernhelfer/', pub, priv);
 
   const now = new Date();
   let q = sb.from('push_subs').select('*');
