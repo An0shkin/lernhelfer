@@ -1321,6 +1321,7 @@ function stopAutoplay() { autoStop = true; if ('speechSynthesis' in window) spee
 // ============ РАЗГОВОР ============
 // Рассказываешь вслух → Gemini расшифровывает, исправляет и объясняет → пробуешь ещё раз → карточки из ошибок
 const TALK_TOPICS = ['Мой день', 'Работа и учёба', 'Выходные', 'Планы на будущее', 'Любимая еда', 'Путешествие'];
+const BUILD = '18.12 · d'; // метка версии: видно, что открыта свежая сборка
 const TALK_MAX = 180; // секунд записи
 let talkTimer = 0;
 function fmtSec(t) { t = Math.max(0, Math.floor(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
@@ -1380,7 +1381,7 @@ function renderTalk() {
     body = n ? micBox + res : intro + micBox;
   }
   $app.innerHTML = `<div class="screen">
-    <div class="head"><div class="wrap" style="gap:0"><div class="sub">Тренинг речи · ${LNAME[learnL()]}</div><h1>Разговор</h1></div></div>
+    <div class="head"><div class="wrap" style="gap:0"><div class="sub">Тренинг речи · ${LNAME[learnL()]} · <span translate="no">${BUILD}</span></div><h1>Разговор</h1></div></div>
     <div class="scroll"><div class="wrap">${body}</div></div>
     ${nav('talk')}</div>`;
   const inp = document.getElementById('talkTopic');
@@ -1803,7 +1804,12 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   notify.isOn().then((on) => { S._notifyOn = on; if (on) notify.refresh(nTimes()); }).catch(() => {});
   render();
   dictReady().catch(() => {});
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('./sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    const had = !!navigator.serviceWorker.controller;
+    // вышла новая версия: приложение обновляется само, но не прерывает чтение, запись и игры
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !['reader', 'game'].includes(S.view) && S.talk.phase === 'idle' && !(player && player.active)) location.reload(); });
+    navigator.serviceWorker.register('./sw.js').then((r) => r.update()).catch(() => {});
+  }
   // документы, которые не успели распознаться (закрыли приложение), помечаем
   S.docs.filter((d) => !d.pages).forEach((d) => { d.title = d.title.endsWith(' (не распознан)') ? d.title : d.title + ' (не распознан)'; });
 })();
