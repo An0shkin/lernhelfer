@@ -1799,5 +1799,215 @@ export const DICT = {
 "Потрібен для «Пояснити простіше», перекладу за контекстом і голосу Gemini.",
 "Needed for “Explain simply”, context translation and the Gemini voice.",
 "Nötig für „Einfach erklären“, Übersetzung im Kontext und die Gemini-Stimme."
+],
+"Разговор": [
+"Розмова",
+"Speaking",
+"Sprechen"
+],
+"Тренинг речи · *": [
+"Тренування мовлення · *",
+"Speaking practice · *",
+"Sprechtraining · *"
+],
+"Все сохранённые слова и предложения: *": [
+"Усі збережені слова й речення: *",
+"All saved words and sentences: *",
+"Alle gespeicherten Wörter und Sätze: *"
+],
+"Для разговорного тренинга нужен бесплатный ключ Gemini.": [
+"Для тренування розмови потрібен безкоштовний ключ Gemini.",
+"Speaking practice needs a free Gemini key.",
+"Für das Sprechtraining brauchst du einen kostenlosen Gemini-Schlüssel."
+],
+"Его можно получить в Google AI Studio и вставить в настройках.": [
+"Його можна отримати в Google AI Studio і вставити в налаштуваннях.",
+"Get it in Google AI Studio and paste it in Settings.",
+"Du bekommst ihn im Google AI Studio und fügst ihn in den Einstellungen ein."
+],
+"Открыть настройки": [
+"Відкрити налаштування",
+"Open settings",
+"Einstellungen öffnen"
+],
+"Этот браузер не умеет записывать звук. Открой приложение в Chrome или Safari.": [
+"Цей браузер не вміє записувати звук. Відкрий застосунок у Chrome або Safari.",
+"This browser can't record audio. Open the app in Chrome or Safari.",
+"Dieser Browser kann keinen Ton aufnehmen. Öffne die App in Chrome oder Safari."
+],
+"Расскажи что-нибудь вслух": [
+"Розкажи щось уголос",
+"Say something out loud",
+"Erzähl etwas laut"
+],
+"Мысль, историю или как прошёл день — как получится. ИИ исправит ошибки и объяснит их, потом попробуешь рассказать ещё раз.": [
+"Думку, історію чи як минув день — як вийде. ШІ виправить помилки й пояснить їх, потім спробуєш розповісти ще раз.",
+"A thought, a story or how your day went — however it comes out. The AI corrects and explains your mistakes, then you try again.",
+"Einen Gedanken, eine Geschichte oder wie dein Tag war – so gut es geht. Die KI korrigiert und erklärt deine Fehler, dann versuchst du es noch einmal."
+],
+"О чём расскажешь? (необязательно)": [
+"Про що розповіси? (необов’язково)",
+"What will you talk about? (optional)",
+"Worüber erzählst du? (optional)"
+],
+"например, Мой день": [
+"наприклад, Мій день",
+"e.g. My day",
+"z. B. Mein Tag"
+],
+"Мой день": [
+"Мій день",
+"My day",
+"Mein Tag"
+],
+"Работа и учёба": [
+"Робота й навчання",
+"Work and study",
+"Arbeit und Ausbildung"
+],
+"Выходные": [
+"Вихідні",
+"Weekend",
+"Wochenende"
+],
+"Планы на будущее": [
+"Плани на майбутнє",
+"Plans for the future",
+"Zukunftspläne"
+],
+"Любимая еда": [
+"Улюблена їжа",
+"Favourite food",
+"Lieblingsessen"
+],
+"Путешествие": [
+"Подорож",
+"A trip",
+"Eine Reise"
+],
+"Попытка *": [
+"Спроба *",
+"Attempt *",
+"Versuch *"
+],
+"Попытка * · *": [
+"Спроба * · *",
+"Attempt * · *",
+"Versuch * · *"
+],
+"Попытка * · ошибок: *": [
+"Спроба * · помилок: *",
+"Attempt * · mistakes: *",
+"Versuch * · Fehler: *"
+],
+"Что прозвучало": [
+"Що прозвучало",
+"What you said",
+"Was du gesagt hast"
+],
+"Как правильно": [
+"Як правильно",
+"Correct version",
+"So ist es richtig"
+],
+"Ошибки: *": [
+"Помилки: *",
+"Mistakes: *",
+"Fehler: *"
+],
+"Ошибок нет — отлично!": [
+"Помилок немає — чудово!",
+"No mistakes — great!",
+"Keine Fehler – super!"
+],
+"Речь не распознана. Попробуй говорить ближе к микрофону.": [
+"Мовлення не розпізнано. Спробуй говорити ближче до мікрофона.",
+"No speech recognised. Try speaking closer to the microphone.",
+"Keine Sprache erkannt. Sprich näher am Mikrofon."
+],
+"Карточки из ошибок: *": [
+"Картки з помилок: *",
+"Cards from mistakes: *",
+"Karten aus Fehlern: *"
+],
+"Карточки сохранены ✓": [
+"Картки збережено ✓",
+"Cards saved ✓",
+"Karten gespeichert ✓"
+],
+"Новая история": [
+"Нова історія",
+"New story",
+"Neue Geschichte"
+],
+"Говори… * · нажми, чтобы закончить": [
+"Говори… * · натисни, щоб закінчити",
+"Speak… * · tap to finish",
+"Sprich… * · zum Beenden tippen"
+],
+"Слушаю и проверяю…": [
+"Слухаю й перевіряю…",
+"Listening and checking…",
+"Ich höre zu und prüfe…"
+],
+"Расскажи то же самое ещё раз": [
+"Розкажи те саме ще раз",
+"Tell the same again",
+"Erzähl dasselbe noch einmal"
+],
+"Нажми и говори": [
+"Натисни й говори",
+"Tap and speak",
+"Tippen und sprechen"
+],
+"Закончить запись": [
+"Закінчити запис",
+"Stop recording",
+"Aufnahme beenden"
+],
+"Начать запись": [
+"Почати запис",
+"Start recording",
+"Aufnahme starten"
+],
+"Нет доступа к микрофону. Разреши его в настройках браузера.": [
+"Немає доступу до мікрофона. Дозволь його в налаштуваннях браузера.",
+"No microphone access. Allow it in your browser settings.",
+"Kein Zugriff aufs Mikrofon. Erlaube ihn in den Browser-Einstellungen."
+],
+"Слишком коротко — расскажи хотя бы пару предложений.": [
+"Занадто коротко — розкажи хоча б пару речень.",
+"Too short — say at least a couple of sentences.",
+"Zu kurz – erzähl mindestens ein paar Sätze."
+],
+"Лимит Gemini исчерпан. Подожди минуту и попробуй снова.": [
+"Ліміт Gemini вичерпано. Зачекай хвилину й спробуй знову.",
+"Gemini limit reached. Wait a minute and try again.",
+"Gemini-Limit erreicht. Warte eine Minute und versuch es erneut."
+],
+"Gemini не принял запрос. Проверь ключ в настройках.": [
+"Gemini не прийняв запит. Перевір ключ у налаштуваннях.",
+"Gemini rejected the request. Check the key in Settings.",
+"Gemini hat die Anfrage abgelehnt. Prüf den Schlüssel in den Einstellungen."
+],
+"Не получилось проверить запись. Проверь интернет и попробуй ещё раз.": [
+"Не вдалося перевірити запис. Перевір інтернет і спробуй ще раз.",
+"Couldn't check the recording. Check your internet and try again.",
+"Die Aufnahme konnte nicht geprüft werden. Prüf das Internet und versuch es erneut."
+],
+"Новых ошибок для карточек нет": [
+"Нових помилок для карток немає",
+"No new mistakes for cards",
+"Keine neuen Fehler für Karten"
+],
+"Карточки из ошибок: * → «*»": [
+"Картки з помилок: * → «*»",
+"Cards from mistakes: * → “*”",
+"Karten aus Fehlern: * → „*“"
+],
+"Начать новую историю? Текущая останется в истории занятий.": [
+"Почати нову історію? Поточна залишиться в історії занять.",
+"Start a new story? The current one stays in your practice history.",
+"Neue Geschichte beginnen? Die aktuelle bleibt im Übungsverlauf."
 ]
 };

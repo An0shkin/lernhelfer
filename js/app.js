@@ -8,6 +8,7 @@ import { grade, newSrs, isNew, isDue, isLearned } from './srs.js';
 import { parseBook, isBookFile, pdfInfo } from './books.js';
 import * as notify from './notify.js';
 import { setLang, startObserver, translateTree } from './i18n.js';
+import * as talk from './talk.js';
 import { cloud, init as cloudInit, sync as cloudSync, fetchPageImage, signIn, signUp, resetPassword, setNewPassword, signOut, pending as cloudPending } from './cloud.js';
 
 const $app = document.getElementById('app');
@@ -17,7 +18,8 @@ const $toast = document.getElementById('toast');
 const S = {
   view: 'library', docs: [], cards: [],
   settings: { dir: 'de', geminiKey: '', model: 'gemini-flash-lite-latest', setSize: 150, tts: 'system', ttsModel: 'gemini-2.5-flash-preview-tts', voiceDe: '', voiceRu: '' },
-  processing: {}, reader: null, game: null, wordsQuery: ''
+  processing: {}, reader: null, game: null, wordsQuery: '',
+  talk: { phase: 'idle', topic: '', attempts: [], saved: [] }
 };
 
 // ---------- утилиты ----------
@@ -52,6 +54,7 @@ const I = {
   skipB: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 6v12a1 1 0 0 1-1.5.86L9.6 13.3a1.5 1.5 0 0 1 0-2.6l8.9-5.56A1 1 0 0 1 20 6z"/></svg>',
   skipF: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 6v12a1 1 0 0 0 1.5.86l8.9-5.56a1.5 1.5 0 0 0 0-2.6L5.5 5.14A1 1 0 0 0 4 6z"/></svg>',
   stop: '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
+  navTalk: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
   navWords: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>'
 };
 
@@ -164,6 +167,7 @@ function go(view, params = {}) {
   closeModal();
   if (S.view === 'reader' && view !== 'reader') leaveReader();
   if (S.view === 'game' && view !== 'game') stopAutoplay();
+  if (S.view === 'talk' && view !== 'talk') talkLeave();
   S.view = view;
   Object.assign(S, params);
   render();
@@ -173,6 +177,7 @@ function render() {
   else if (S.view === 'reader') renderReader();
   else if (S.view === 'study') renderStudy();
   else if (S.view === 'words') renderWords();
+  else if (S.view === 'talk') renderTalk();
   else if (S.view === 'game') renderGame();
   else if (S.view === 'settings') renderSettings();
   else if (S.view === 'auth') renderAuth();
@@ -180,7 +185,7 @@ function render() {
 const nav = (cur) => `<nav class="nav">
   <button data-act="nav" data-v="library" ${cur === 'library' ? 'aria-current="page"' : ''}>${I.navLib}Библиотека</button>
   <button data-act="nav" data-v="study" ${cur === 'study' ? 'aria-current="page"' : ''}>${I.navStudy}Учёба</button>
-  <button data-act="nav" data-v="words" ${cur === 'words' ? 'aria-current="page"' : ''}>${I.navWords}Словарь</button>
+  <button data-act="nav" data-v="talk" ${cur === 'talk' ? 'aria-current="page"' : ''}>${I.navTalk}Разговор</button>
 </nav>`;
 
 // ---------- модальные окна ----------
@@ -330,7 +335,8 @@ function renderLibrary() {
       <button class="btn" data-act="pick" data-input="fileCamera" style="width:100%;margin-top:12px">${I.cam}Сфотографировать страницу</button>
       <div class="row2" style="margin-top:10px"><button class="btn ghost small" data-act="pick" data-input="fileAny">${I.img}Фото или PDF</button><button class="btn ghost small" data-act="pick" data-input="fileBook">${I.book}Книга</button></div>
     </div></div>
-    <div class="scroll"><div class="wrap">${sections ? sections + '<div class="muted" style="text-align:center;padding:4px 0 12px">Зажмите документ и перетащите: выше/ниже — порядок, на другой документ — новая группа, на заголовок — в эту тему.</div>' : ''}${sections ? '' : `<div class="empty">Здесь будут твои учебные материалы.<br>Сфотографируй страницу, добавь скриншот, PDF или электронную книгу (EPUB, FB2, TXT) — и читай с переводом.</div>`}</div></div>
+    <div class="scroll"><div class="wrap">${sections ? sections + '<div class="muted" style="text-align:center;padding:4px 0 12px">Зажмите документ и перетащите: выше/ниже — порядок, на другой документ — новая группа, на заголовок — в эту тему.</div>' : ''}${sections ? '' : `<div class="empty">Здесь будут твои учебные материалы.<br>Сфотографируй страницу, добавь скриншот, PDF или электронную книгу (EPUB, FB2, TXT) — и читай с переводом.</div>`}
+      <section class="section"><button class="docrow" data-act="nav" data-v="words" style="border-top:0"><span class="tag">${I.navWords}</span><span style="flex:1;min-width:0"><span style="display:block;font-weight:600">Словарь</span><span class="muted">Все сохранённые слова и предложения: ${S.cards.length}</span></span>${I.chev}</button></section></div></div>
     ${nav('library')}</div>`;
   setupLibDrag();
 }
@@ -1312,14 +1318,151 @@ async function runAutoplay() {
 }
 function stopAutoplay() { autoStop = true; if ('speechSynthesis' in window) speechSynthesis.cancel(); }
 
+// ============ РАЗГОВОР ============
+// Рассказываешь вслух → Gemini расшифровывает, исправляет и объясняет → пробуешь ещё раз → карточки из ошибок
+const TALK_TOPICS = ['Мой день', 'Работа и учёба', 'Выходные', 'Планы на будущее', 'Любимая еда', 'Путешествие'];
+const TALK_MAX = 180; // секунд записи
+let talkTimer = 0;
+function fmtSec(t) { t = Math.max(0, Math.floor(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
+// подсветка фрагментов в тексте (без пересечений)
+function markFrags(text, frags, cls) {
+  const marks = [];
+  const low = text.toLowerCase();
+  for (const f of frags) {
+    if (!f) continue;
+    let from = 0, at = -1;
+    while ((at = low.indexOf(f.toLowerCase(), from)) >= 0) {
+      if (!marks.some((m) => at < m.b && at + f.length > m.a)) { marks.push({ a: at, b: at + f.length }); break; }
+      from = at + 1;
+    }
+  }
+  marks.sort((x, y) => x.a - y.a);
+  let out = '', pos = 0;
+  for (const m of marks) { out += esc(text.slice(pos, m.a)) + `<mark class="${cls}">${esc(text.slice(m.a, m.b))}</mark>`; pos = m.b; }
+  return out + esc(text.slice(pos));
+}
+function talkAttemptHtml(at, n, last) {
+  const L = learnL();
+  const errs = at.errors;
+  return `<div class="talk-att">
+    ${at.feedback ? `<div class="talk-fb" translate="no">${esc(at.feedback)}</div>` : ''}
+    ${at.fixed && at.fixed.length ? `<div class="talk-fixed">${at.fixed.map((f) => `<span class="chip ok" lang="${L}">✓ ${esc(f)}</span>`).join('')}</div>` : ''}
+    <div class="talk-lbl">Что прозвучало</div>
+    <div class="talk-txt" lang="${L}">${at.heard ? markFrags(at.heard, errs.map((e) => e.wrong), 'bad') : '<span class="muted">Речь не распознана. Попробуй говорить ближе к микрофону.</span>'}</div>
+    ${at.corrected ? `<div class="talk-lbl" style="display:flex;align-items:center;justify-content:space-between">Как правильно<button class="icon-btn" data-act="say" data-t="${esc(at.corrected)}" data-lang="${TTS[L]}" aria-label="Озвучить" style="width:36px;height:36px;margin:-8px -6px -8px 0">${I.speak}</button></div>
+    <div class="talk-txt good" lang="${L}">${markFrags(at.corrected, errs.map((e) => e.right), 'ok')}</div>` : ''}
+    ${errs.length ? `<div class="talk-lbl">Ошибки: ${errs.length}</div>${errs.map((e) => `<div class="talk-err"><div lang="${L}"><s>${esc(e.wrong)}</s> → <b>${esc(e.right)}</b></div><div class="muted" translate="no">${e.rule ? `<b>${esc(e.rule)}.</b> ` : ''}${esc(e.why)}</div></div>`).join('')}` : (at.heard ? '<div class="talk-lbl" style="color:var(--green-ink)">Ошибок нет — отлично!</div>' : '')}
+  </div>`;
+}
+function renderTalk() {
+  const T = S.talk, key = S.settings.geminiKey;
+  const n = T.attempts.length, last = T.attempts[n - 1];
+  const pending = talkPendingCards().length;
+  let body;
+  if (!key) {
+    body = `<div class="empty">Для разговорного тренинга нужен бесплатный ключ Gemini.<br>Его можно получить в Google AI Studio и вставить в настройках.</div><button class="btn" data-act="nav" data-v="settings">Открыть настройки</button>`;
+  } else if (!talk.canRecord()) {
+    body = `<div class="empty">Этот браузер не умеет записывать звук. Открой приложение в Chrome или Safari.</div>`;
+  } else {
+    const intro = !n ? `<section class="section" style="padding:14px 16px">
+        <div style="font-weight:600;margin-bottom:4px">Расскажи что-нибудь вслух</div>
+        <div class="muted">Мысль, историю или как прошёл день — как получится. ИИ исправит ошибки и объяснит их, потом попробуешь рассказать ещё раз.</div>
+        <label class="f" style="margin-top:12px">О чём расскажешь? (необязательно)<input type="text" id="talkTopic" value="${esc(T.topic)}" placeholder="например, Мой день"></label>
+        <div class="chips">${TALK_TOPICS.map((t) => `<button class="chip" data-act="talk-topic" data-t="${esc(t)}" style="border:0">${esc(t)}</button>`).join('')}</div>
+      </section>` : '';
+    const prev = T.attempts.slice(0, -1).map((at, i) => `<details class="section talk-old"><summary>Попытка ${i + 1} · ошибок: ${at.errors.length}</summary>${talkAttemptHtml(at, i + 1, false)}</details>`).reverse().join('');
+    const res = last ? `<section class="section" style="padding:14px 16px"><h2 style="margin-bottom:6px">Попытка ${n}${T.topic ? ' · ' + esc(T.topic) : ''}</h2>${talkAttemptHtml(last, n, true)}
+        <div class="row2" style="margin-top:14px">${pending ? `<button class="btn ghost small" data-act="talk-save">Карточки из ошибок: ${pending}</button>` : (T.saved.length ? `<button class="btn ghost small" disabled>Карточки сохранены ✓</button>` : '')}<button class="btn ghost small" data-act="talk-new">Новая история</button></div>
+      </section>${prev}` : '';
+    const rec = T.phase === 'rec', busy = T.phase === 'busy';
+    const label = rec ? `Говори… <span id="talkSec">${fmtSec((Date.now() - T.recStart) / 1000)}</span> · нажми, чтобы закончить` : busy ? 'Слушаю и проверяю…' : n ? 'Расскажи то же самое ещё раз' : 'Нажми и говори';
+    const micBox = `<div class="talk-mic-box"><button class="talk-mic" data-act="talk-mic" data-st="${T.phase}" ${busy ? 'disabled' : ''} aria-label="${rec ? 'Закончить запись' : 'Начать запись'}">${busy ? '<span class="spin"></span>' : rec ? '<span class="sq"></span>' : I.navTalk}</button><div class="muted" style="text-align:center">${label}</div>${T.err ? `<div class="talk-errmsg">${esc(T.err)}</div>` : ''}</div>`;
+    body = n ? micBox + res : intro + micBox;
+  }
+  $app.innerHTML = `<div class="screen">
+    <div class="head"><div class="wrap" style="gap:0"><div class="sub">Тренинг речи · ${LNAME[learnL()]}</div><h1>Разговор</h1></div></div>
+    <div class="scroll"><div class="wrap">${body}</div></div>
+    ${nav('talk')}</div>`;
+  const inp = document.getElementById('talkTopic');
+  if (inp) inp.oninput = () => { T.topic = inp.value; };
+}
+function talkLeave() { clearInterval(talkTimer); if (S.talk.phase === 'rec') { talk.cancelRec(); S.talk.phase = 'idle'; } }
+async function talkMic() {
+  const T = S.talk;
+  if (T.phase === 'busy') return;
+  if (T.phase !== 'rec') {
+    T.err = '';
+    stopSpeak(); if (player && player.playing) player.pause();
+    try { await talk.startRec(); }
+    catch (e) { T.err = 'Нет доступа к микрофону. Разреши его в настройках браузера.'; return renderTalk(); }
+    T.phase = 'rec'; T.recStart = Date.now();
+    clearInterval(talkTimer);
+    talkTimer = setInterval(() => {
+      const sec = (Date.now() - T.recStart) / 1000;
+      const el = document.getElementById('talkSec'); if (el) el.textContent = fmtSec(sec);
+      if (sec >= TALK_MAX) talkMic();
+    }, 500);
+    return renderTalk();
+  }
+  clearInterval(talkTimer);
+  T.phase = 'busy'; renderTalk();
+  try {
+    const blob = await talk.stopRec();
+    const { b64, seconds } = await talk.toWavBase64(blob);
+    if (seconds < 1.5) throw new Error('short');
+    const prev = T.attempts[T.attempts.length - 1] || null;
+    const at = await talk.checkSpeech({ b64, key: S.settings.geminiKey, learn: learnL(), native: nativeL(), topic: T.topic.trim(), prev });
+    at.at = Date.now();
+    T.attempts.push(at);
+    await talkLog();
+    if (T.attempts.length >= 2) await talkSaveCards(false); // после повторной попытки — карточки сами
+  } catch (e) {
+    console.warn(e);
+    T.err = e.message === 'short' ? 'Слишком коротко — расскажи хотя бы пару предложений.' : e.status === 429 ? 'Лимит Gemini исчерпан. Подожди минуту и попробуй снова.' : e.status === 400 || e.status === 403 ? 'Gemini не принял запрос. Проверь ключ в настройках.' : 'Не получилось проверить запись. Проверь интернет и попробуй ещё раз.';
+  }
+  T.phase = 'idle';
+  if (S.view === 'talk') renderTalk();
+}
+// ошибки всех попыток, которых ещё нет среди карточек
+function talkPendingCards() {
+  const seen = new Set(S.cards.map((c) => c.de));
+  const out = [];
+  for (const at of S.talk.attempts) for (const e of at.errors) {
+    const de = e.sentence || e.right;
+    if (!de || !e.tr || seen.has(de)) continue;
+    seen.add(de); out.push(e);
+  }
+  return out;
+}
+async function talkSaveCards(manual) {
+  const list = talkPendingCards();
+  if (!list.length) { if (manual) toast('Новых ошибок для карточек нет'); return; }
+  const topic = 'Разговор';
+  for (const e of list) {
+    const de = e.sentence || e.right;
+    const card = { id: uid(), type: 'sentence', lang: learnL(), tl: nativeL(), de, ru: e.tr, note: (e.wrong ? '✗ ' + e.wrong + ' → ✓ ' + e.right + '. ' : '') + (e.rule ? e.rule + ': ' : '') + e.why, forms: [], sentence: de, topic, set: setNoFor(topic), created: Date.now(), srs: newSrs(), src: 'talk' };
+    S.cards.push(card); await db.put('cards', card);
+    S.talk.saved.push(card.id);
+  }
+  toast('Карточки из ошибок: ' + list.length + ' → «' + topic + '»');
+  if (S.view === 'talk') renderTalk();
+}
+// журнал занятий — пригодится для недельного отчёта
+async function talkLog() {
+  const T = S.talk, at = T.attempts[T.attempts.length - 1];
+  const log = (await db.kvGet('talklog').catch(() => null)) || [];
+  log.push({ d: at.at, topic: T.topic.trim(), n: T.attempts.length, lang: learnL(), sec: 0, errors: at.errors.map((e) => ({ rule: e.rule, wrong: e.wrong, right: e.right })) });
+  await db.kvSet('talklog', log.slice(-300)).catch(() => {});
+}
+
 // ============ СЛОВАРЬ ============
 function renderWords() {
   const q = S.wordsQuery.trim().toLowerCase();
   const list = [...S.cards].sort((a, b) => b.created - a.created).filter((c) => !q || c.de.toLowerCase().includes(q) || (c.ru || '').toLowerCase().includes(q));
   $app.innerHTML = `<div class="screen">
-    <div class="head"><div class="wrap" style="gap:10px"><h1>Словарь</h1><input type="search" id="wq" placeholder="Поиск по-немецки или по-русски" value="${esc(S.wordsQuery)}"></div></div>
+    <div class="head"><div class="wrap" style="gap:10px"><div class="headrow"><button class="icon-btn" data-act="nav" data-v="library" aria-label="Назад в библиотеку" style="margin-left:-10px">${I.back}</button><h1>Словарь</h1></div><input type="search" id="wq" placeholder="Поиск по-немецки или по-русски" value="${esc(S.wordsQuery)}"></div></div>
     <div class="scroll"><div class="wrap">${list.length ? `<div class="section wordlist">${list.map((c) => `<button class="wl" data-act="card" data-id="${c.id}"><div style="flex:1;min-width:0"><div lang="de" style="font-weight:500">${esc(c.de)}</div><div class="muted">${esc(c.ru)} · ${esc(c.topic)} ${c.set}</div></div>${I.chev}</button>`).join('')}</div>` : `<div class="empty">${q ? 'Ничего не найдено' : 'Сохранённые слова и предложения появятся здесь.'}</div>`}</div></div>
-    ${nav('words')}</div>`;
+    ${nav('library')}</div>`;
   const inp = document.getElementById('wq');
   inp.oninput = () => { S.wordsQuery = inp.value; const pos = inp.selectionStart; renderWords(); const n = document.getElementById('wq'); n.focus(); n.setSelectionRange(pos, pos); };
 }
@@ -1334,6 +1477,7 @@ function cardSheet(id) {
     ${c.abbr ? `<div class="infobox">Полностью: <b lang="de">${esc(c.abbr)}</b></div>` : ''}
     ${c.parts && c.parts.length > 1 ? `<div class="chips">${c.parts.map((p) => `<span class="chip" lang="de">${esc(p)}</span>`).join('<span class="muted" style="align-self:center">+</span>')}</div>` : ''}
     ${c.type === 'word' && c.sentence ? `<div class="infobox" lang="de">${esc(c.sentence)}</div>` : ''}
+    ${c.note ? `<div class="infobox" translate="no">${esc(c.note)}</div>` : ''}
     <div class="muted" style="margin-top:10px">${c.srs && c.srs.last ? 'Следующее повторение: ' + new Date(c.srs.due).toLocaleDateString('ru-RU') : 'Ещё не изучалось'}</div>
     <div class="row2" style="margin-top:14px">${doc ? `<button class="btn ghost small" data-act="goto-src" data-id="${c.id}">Открыть в документе</button>` : ''}<button class="btn ghost small" data-act="card-del" data-id="${c.id}" style="color:#C2412F;border-color:#E9B0A6">Удалить</button></div></div>`);
 }
@@ -1427,6 +1571,12 @@ async function updateNotifySec() { S._notifyOn = await notify.isOn().catch(() =>
 // ============ события ============
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]');
+  // открыто меню слова или фрагмента: первое касание по странице вне меню только закрывает его
+  if (S.view === 'reader' && S.reader && (S.reader.sel >= 0 || (S.reader.rng && S.reader.rng.done)) && e.target.closest('#vp') && !e.target.closest('.pop, #modal') && !(S._swiped && Date.now() - S._swiped < 400)) {
+    if (S.reader.sel >= 0) { stopSpeak(); S.reader.sel = -1; drawPage(); }
+    if (S.reader.rng) clearRange();
+    return;
+  }
   if (S.view === 'reader' && S.reader && !e.target.closest('.pop, .hw, .tw, #modal') && !(S._swiped && Date.now() - S._swiped < 400)) {
     if (S.reader.sel >= 0) { stopSpeak(); S.reader.sel = -1; drawPage(); }
     if (S.reader.rng) clearRange();
@@ -1496,6 +1646,11 @@ document.addEventListener('click', async (e) => {
   if (a === 'pop-speak') { const w = R.page.words[R.sel]; const ctx = R.info && R.info.ctx; return speak(ctx && ctx.base ? ctx.base : R.info && R.info.lk.isNoun ? R.info.lk.article + ' ' + R.info.lk.lemma : (w.full || w.t), TTS[docLang(R.doc)]); }
   if (a === 'pop-more') return wordSheet();
   if (a === 'say') return speak(el.dataset.t, el.dataset.lang || 'de-DE');
+  // разговор
+  if (a === 'talk-mic') return talkMic();
+  if (a === 'talk-topic') { S.talk.topic = el.dataset.t; return renderTalk(); }
+  if (a === 'talk-save') return talkSaveCards(true);
+  if (a === 'talk-new') { if (S.talk.attempts.length && !confirm('Начать новую историю? Текущая останется в истории занятий.')) return; S.talk = { phase: 'idle', topic: '', attempts: [], saved: [] }; return renderTalk(); }
   // учёба
   if (a === 'dir') { S.settings.dir = S.settings.dir === 'de' ? 'ru' : 'de'; saveSettings(); return renderStudy(); }
   if (a === 'set') return setMenu(el.dataset.k);

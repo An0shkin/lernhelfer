@@ -207,3 +207,29 @@ details.adv summary{cursor:pointer;color:var(--muted);font-size:14px;padding:4px
 details.adv[open] summary{margin-bottom:8px}
 .speeds{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
 .langpick{align-self:center;margin-top:6px;border:1.5px solid var(--line);border-radius:10px;height:38px;padding:0 10px;background:#fff;font:inherit;font-size:14px;color:var(--ink)}
+/* разговорный тренинг */
+.talk-mic-box{display:flex;flex-direction:column;align-items:center;gap:10px;padding:8px 0 4px}
+.talk-mic{width:88px;height:88px;border-radius:50%;border:0;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(91,107,214,.35)}
+.talk-mic svg{width:36px;height:36px}
+.talk-mic[data-st="rec"]{background:var(--red);box-shadow:0 0 0 0 rgba(232,87,63,.5);animation:talkPulse 1.4s infinite}
+.talk-mic:disabled{opacity:.7}
+.talk-mic .sq{width:26px;height:26px;border-radius:6px;background:#fff}
+.talk-mic .spin{width:32px;height:32px;border:3px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:talkSpin .8s linear infinite}
+@keyframes talkPulse{0%{box-shadow:0 0 0 0 rgba(232,87,63,.5)}70%{box-shadow:0 0 0 18px rgba(232,87,63,0)}100%{box-shadow:0 0 0 0 rgba(232,87,63,0)}}
+@keyframes talkSpin{to{transform:rotate(360deg)}}
+.talk-errmsg{color:#C2412F;font-size:14px;text-align:center}
+.talk-fb{background:var(--accent-soft);color:var(--accent-ink);border-radius:12px;padding:10px 12px;font-size:14px;line-height:1.45}
+.talk-fixed{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip.ok{background:var(--green-soft);color:var(--green-ink)}
+.talk-lbl{font-size:13px;font-weight:600;color:var(--muted);margin:14px 0 6px}
+.talk-txt{font-size:16px;line-height:1.55;background:var(--bg);border-radius:12px;padding:10px 12px}
+.talk-txt.good{background:#F1F8EC}
+.talk-txt mark.bad{background:none;color:#C2412F;text-decoration:underline wavy #E8573F;text-underline-offset:3px}
+.talk-txt mark.ok{background:var(--green-soft);color:var(--green-ink);border-radius:4px;padding:0 2px}
+.talk-err{padding:8px 0;border-top:1px solid #EEF0F6;display:flex;flex-direction:column;gap:2px}
+.talk-err:first-of-type{border-top:0}
+.talk-err s{color:#C2412F}
+.talk-err b{color:var(--green-ink)}
+.talk-old{padding:0 16px}
+.talk-old summary{padding:14px 0;font-weight:600;cursor:pointer}
+.talk-old .talk-att{padding-bottom:14px}
