@@ -1376,7 +1376,7 @@ function renderTalk() {
       </section>${prev}` : '';
     const rec = T.phase === 'rec', busy = T.phase === 'busy';
     const label = rec ? `Говори… <span id="talkSec">${fmtSec((Date.now() - T.recStart) / 1000)}</span> · нажми, чтобы закончить` : busy ? 'Слушаю и проверяю…' : n ? 'Расскажи то же самое ещё раз' : 'Нажми и говори';
-    const micBox = `<div class="talk-mic-box"><button class="talk-mic" data-act="talk-mic" data-st="${T.phase}" ${busy ? 'disabled' : ''} aria-label="${rec ? 'Закончить запись' : 'Начать запись'}">${busy ? '<span class="spin"></span>' : rec ? '<span class="sq"></span>' : I.navTalk}</button><div class="muted" style="text-align:center">${label}</div>${T.err ? `<div class="talk-errmsg">${esc(T.err)}</div>` : ''}</div>`;
+    const micBox = `<div class="talk-mic-box"><button class="talk-mic" data-act="talk-mic" data-st="${T.phase}" ${busy ? 'disabled' : ''} aria-label="${rec ? 'Закончить запись' : 'Начать запись'}">${busy ? '<span class="spin"></span>' : rec ? '<span class="sq"></span>' : I.navTalk}</button><div class="muted" style="text-align:center">${label}</div>${T.err ? `<div class="talk-errmsg">${esc(T.err)}</div>${T.trace ? `<pre class="talk-trace" translate="no">${esc(T.trace)}</pre>` : ''}` : ''}</div>`;
     body = n ? micBox + res : intro + micBox;
   }
   $app.innerHTML = `<div class="screen">
@@ -1391,7 +1391,7 @@ async function talkMic() {
   const T = S.talk;
   if (T.phase === 'busy') return;
   if (T.phase !== 'rec') {
-    T.err = '';
+    T.err = ''; T.trace = '';
     stopSpeak(); if (player && player.playing) player.pause();
     try { await talk.startRec(); }
     catch (e) { T.err = 'Нет доступа к микрофону. Разреши его в настройках браузера.'; return renderTalk(); }
@@ -1419,6 +1419,7 @@ async function talkMic() {
   } catch (e) {
     console.warn(e);
     T.err = e.message === 'short' ? 'Слишком коротко — расскажи хотя бы пару предложений.' : e.status === 429 ? 'Лимит Gemini исчерпан. Подожди минуту и попробуй снова.' : e.status === 400 || e.status === 403 ? 'Gemini не принял запрос. Проверь ключ в настройках.' : 'Не получилось проверить запись. Проверь интернет и попробуй ещё раз.';
+    T.trace = (e.trace || [String(e.message || e)]).join('\n');
   }
   T.phase = 'idle';
   if (S.view === 'talk') renderTalk();
