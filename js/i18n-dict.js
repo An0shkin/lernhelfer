@@ -2079,5 +2079,15 @@ export const DICT = {
 "Спочатку закінчи основний запис",
 "Finish the main recording first",
 "Beende zuerst die Hauptaufnahme"
+],
+"— найдено голосов: * —": [
+"— знайдено голосів: * —",
+"— voices found: * —",
+"— Stimmen gefunden: * —"
+],
+"* · онлайн": [
+"* · онлайн",
+"* · online",
+"* · online"
 ]
 };
