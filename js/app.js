@@ -87,6 +87,8 @@ function pickVoice(lang) {
   const pref = voicePref(l2(lang));
   const same = voices.filter((x) => x.lang && x.lang.toLowerCase().startsWith(lang.slice(0, 2).toLowerCase()));
   const rank = (v) => (/premium/i.test(v.name) ? 0 : /enhanced|verbessert|улучш|покращ/i.test(v.name) ? 1 : /siri/i.test(v.name) ? 2 : /natural|neural|google/i.test(v.name) ? 3 : 5);
+  const chosen = pref && voices.find((v) => v.voiceURI === pref || v.name === pref);
+  if (chosen) return chosen;
   return same.find((v) => v.voiceURI === pref) || same.find((v) => v.name === pref) || [...same].sort((a, b) => rank(a) - rank(b))[0];
 }
 // остановить озвучку слова/фрагмента (чтение книги останавливается отдельно)
@@ -1309,7 +1311,7 @@ function stopAutoplay() { autoStop = true; if ('speechSynthesis' in window) spee
 // ============ РАЗГОВОР ============
 // Рассказываешь вслух → Gemini расшифровывает, исправляет и объясняет → пробуешь ещё раз → карточки из ошибок
 const TALK_TOPICS = ['Мой день', 'Работа и учёба', 'Выходные', 'Планы на будущее', 'Любимая еда', 'Путешествие'];
-const BUILD = 'v18.12h'; // метка версии: видно, что открыта свежая сборка
+const BUILD = 'v18.12i'; // метка версии: видно, что открыта свежая сборка
 const TALK_MAX = 180; // секунд записи
 let talkTimer = 0;
 function fmtSec(t) { t = Math.max(0, Math.floor(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
@@ -1563,10 +1565,11 @@ function voiceOptions(lang, cur) {
   const LC3 = { de: 'deu', en: 'eng', ru: 'rus', uk: 'ukr' };
   const list = voices.filter((v) => { const c = (v.lang || '').toLowerCase().replace('_', '-'); return c.startsWith(lang) || c.startsWith(LC3[lang]) || /^(deutsch|german)/i.test(v.name) && lang === 'de'; });
   const auto = pickVoice(TTS[lang] || lang);
+  const rest = voices.filter((v) => !list.includes(v)).sort((x, y) => (x.name || '').localeCompare(y.name || ''));
   const dup = (v) => list.filter((x) => x.name === v.name).length > 1;
   const label = (v, i) => v.name + (dup(v) ? ' · ' + (v.voiceURI && v.voiceURI !== v.name ? v.voiceURI : '№' + (i + 1)) : '') + (v.localService === false ? ' · онлайн' : '');
   const selected = list.find((v) => v.voiceURI === cur) || list.find((v) => v.name === cur);
-  return `<option value="">Автоматически${auto ? ' (' + esc(auto.name) + ')' : ''}</option>` + list.map((v, i) => `<option value="${esc(v.voiceURI || v.name)}" ${v === selected ? 'selected' : ''}>${esc(label(v, i))}</option>`).join('') + `<option disabled>— подходящих голосов: ${list.length}, всего в браузере: ${voices.length} —</option>`;
+  return `<option value="">Автоматически${auto ? ' (' + esc(auto.name) + ')' : ''}</option>` + list.map((v, i) => `<option value="${esc(v.voiceURI || v.name)}" ${v === selected ? 'selected' : ''}>${esc(label(v, i))}</option>`).join('') + (rest.length ? `<optgroup label="Все остальные голоса браузера">${rest.map((v) => `<option value="${esc(v.voiceURI || v.name)}" ${(v.voiceURI === cur || v.name === cur) ? 'selected' : ''}>${esc(v.name + ' · ' + v.lang)}</option>`).join('')}</optgroup>` : '') + `<option disabled>— подходящих голосов: ${list.length}, всего в браузере: ${voices.length} —</option>`;
 }
 const VOICE_SAMPLE = { de: 'Guten Tag! So klingt diese Stimme.', en: 'Hello! This is how this voice sounds.', ru: 'Здравствуйте! Так звучит этот голос.', uk: 'Добрий день! Так звучить цей голос.' };
 const LNAME = { de: 'Немецкий', en: 'Английский', ru: 'Русский', uk: 'Українська' };
