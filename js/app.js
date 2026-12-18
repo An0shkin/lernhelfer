@@ -7,7 +7,7 @@ import { lookup, ready as dictReady } from './dict.js';
 import { grade, newSrs, isNew, isDue, isLearned } from './srs.js';
 import { parseBook, isBookFile, pdfInfo } from './books.js';
 import * as notify from './notify.js';
-import { setLang, startObserver, translateTree } from './i18n.js';
+import { setLang, startObserver, translateTree, t as trUi } from './i18n.js';
 import * as talk from './talk.js';
 import { cloud, init as cloudInit, sync as cloudSync, fetchPageImage, signIn, signUp, resetPassword, setNewPassword, signOut, pending as cloudPending } from './cloud.js';
 
@@ -19,7 +19,7 @@ const S = {
   view: 'library', docs: [], cards: [],
   settings: { dir: 'de', geminiKey: '', model: 'gemini-flash-lite-latest', setSize: 150, tts: 'system', ttsModel: 'gemini-2.5-flash-preview-tts', voiceDe: '', voiceRu: '' },
   processing: {}, reader: null, game: null, wordsQuery: '',
-  talk: { phase: 'idle', topic: '', attempts: [], saved: [] }
+  talk: { phase: 'idle', topic: '', attempts: [], saved: [], chat: [], chatPhase: 'idle', q: '', chatErr: '' }
 };
 
 // ---------- утилиты ----------
@@ -1321,7 +1321,7 @@ function stopAutoplay() { autoStop = true; if ('speechSynthesis' in window) spee
 // ============ РАЗГОВОР ============
 // Рассказываешь вслух → Gemini расшифровывает, исправляет и объясняет → пробуешь ещё раз → карточки из ошибок
 const TALK_TOPICS = ['Мой день', 'Работа и учёба', 'Выходные', 'Планы на будущее', 'Любимая еда', 'Путешествие'];
-const BUILD = '18.12 · d'; // метка версии: видно, что открыта свежая сборка
+const BUILD = '18.12 · e'; // метка версии: видно, что открыта свежая сборка
 const TALK_MAX = 180; // секунд записи
 let talkTimer = 0;
 function fmtSec(t) { t = Math.max(0, Math.floor(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
@@ -1378,7 +1378,7 @@ function renderTalk() {
     const rec = T.phase === 'rec', busy = T.phase === 'busy';
     const label = rec ? `Говори… <span id="talkSec">${fmtSec((Date.now() - T.recStart) / 1000)}</span> · нажми, чтобы закончить` : busy ? 'Слушаю и проверяю…' : n ? 'Расскажи то же самое ещё раз' : 'Нажми и говори';
     const micBox = `<div class="talk-mic-box"><button class="talk-mic" data-act="talk-mic" data-st="${T.phase}" ${busy ? 'disabled' : ''} aria-label="${rec ? 'Закончить запись' : 'Начать запись'}">${busy ? '<span class="spin"></span>' : rec ? '<span class="sq"></span>' : I.navTalk}</button><div class="muted" style="text-align:center">${label}</div>${T.err ? `<div class="talk-errmsg">${esc(T.err)}</div>${T.trace ? `<pre class="talk-trace" translate="no">${esc(T.trace)}</pre>` : ''}` : ''}</div>`;
-    body = n ? micBox + res : intro + micBox;
+    body = n ? micBox + res + chatHtml() : intro + micBox;
   }
   $app.innerHTML = `<div class="screen">
     <div class="head"><div class="wrap" style="gap:0"><div class="sub">Тренинг речи · ${LNAME[learnL()]} · <span translate="no">${BUILD}</span></div><h1>Разговор</h1></div></div>
@@ -1386,11 +1386,95 @@ function renderTalk() {
     ${nav('talk')}</div>`;
   const inp = document.getElementById('talkTopic');
   if (inp) inp.oninput = () => { T.topic = inp.value; };
+  const cq = document.getElementById('talkQ');
+  if (cq) { cq.oninput = () => { T.q = cq.value; }; cq.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); chatSend(); } }; }
 }
-function talkLeave() { clearInterval(talkTimer); if (S.talk.phase === 'rec') { talk.cancelRec(); S.talk.phase = 'idle'; } }
+// ---- продолжение разговора с учителем ----
+const CHAT_Q = ['Как сказать по-другому?', 'Приведи примеры', 'Объясни ошибки подробнее'];
+let chatTimer = 0;
+const ICON_SEND = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>';
+const chatMsgHtml = (m) => `<div class="chat-m ${m.r}" translate="no">${esc(m.t)}</div>`;
+function chatMicIcon(ph) { return ph === 'rec' ? '<span class="sq"></span>' : I.navTalk; }
+function chatHtml() {
+  const T = S.talk, off = T.chatPhase === 'busy';
+  return `<section class="section" style="padding:14px 16px" id="talkChatSec">
+    <h2 style="margin-bottom:4px">Спросить учителя</h2>
+    <div class="muted">Уточни момент, попроси сказать по-другому или привести примеры — можно писать или говорить.</div>
+    ${T.chat.length ? '' : `<div class="chips" id="talkChips">${CHAT_Q.map((q) => `<button class="chip" data-act="chat-q" data-t="${esc(q)}" style="border:0">${esc(q)}</button>`).join('')}</div>`}
+    <div id="talkChat">${T.chat.map(chatMsgHtml).join('')}${off ? '<div class="chat-m ai wait" translate="no">…</div>' : ''}</div>
+    <div class="talk-errmsg" id="talkChatErr" style="text-align:left;margin-top:8px">${esc(T.chatErr)}</div>
+    <div class="chat-in"><input type="text" id="talkQ" value="${esc(T.q)}" placeholder="Вопрос или продолжение…" enterkeyhint="send" autocomplete="off" ${off ? 'disabled' : ''}>
+      <button class="icon-btn chat-mic" data-act="chat-mic" data-st="${T.chatPhase}" aria-label="Сказать голосом" ${off ? 'disabled' : ''}>${chatMicIcon(T.chatPhase)}</button>
+      <button class="icon-btn chat-send" data-act="chat-send" aria-label="Отправить" ${off ? 'disabled' : ''}>${ICON_SEND}</button></div>
+  </section>`;
+}
+function chatUpdate() {
+  const T = S.talk, box = document.getElementById('talkChat'); if (!box) return;
+  const off = T.chatPhase === 'busy';
+  box.innerHTML = T.chat.map(chatMsgHtml).join('') + (off ? '<div class="chat-m ai wait" translate="no">…</div>' : '');
+  const chips = document.getElementById('talkChips'); if (chips && T.chat.length) chips.remove();
+  const mic = document.querySelector('.chat-mic'); if (mic) { mic.dataset.st = T.chatPhase; mic.innerHTML = chatMicIcon(T.chatPhase); mic.disabled = off; mic.setAttribute('aria-label', T.chatPhase === 'rec' ? 'Остановить запись' : 'Сказать голосом'); }
+  const send = document.querySelector('.chat-send'); if (send) send.disabled = off;
+  const q = document.getElementById('talkQ'); if (q) { q.disabled = off; if (!off && !T.chatErr && T.chatPhase === 'idle' && document.activeElement !== q && !T.q) q.value = ''; }
+  const er = document.getElementById('talkChatErr'); if (er) er.textContent = T.chatErr || '';
+  const last = box.lastElementChild; if (last) last.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+function talkErrText(e) {
+  return e.message === 'short' ? 'Слишком коротко — скажи чуть больше.' : e.status === 429 ? 'Лимит Gemini исчерпан. Подожди минуту и попробуй снова.' : e.status === 400 || e.status === 403 ? 'Gemini не принял запрос. Проверь ключ в настройках.' : 'Учитель не смог ответить. Проверь интернет и попробуй ещё раз.';
+}
+async function chatAsk(text, b64) {
+  const T = S.talk;
+  if (T.chatPhase === 'busy' || !T.attempts.length) return;
+  if (T.phase !== 'idle') return toast('Сначала закончи основную запись');
+  T.chatErr = '';
+  const msg = { r: 'me', t: text || '🎤 …' };
+  const hist = T.chat.slice(-8);
+  T.chat.push(msg); T.chatPhase = 'busy'; chatUpdate();
+  try {
+    const r = await talk.chatTurn({ key: S.settings.geminiKey, learn: learnL(), native: nativeL(), topic: T.topic.trim(), attempts: T.attempts, history: hist, text, b64 });
+    if (b64) msg.t = r.you || '🎤 (не распознано)';
+    T.chat.push({ r: 'ai', t: r.reply || '…' });
+  } catch (e) {
+    console.warn(e);
+    T.chat.pop(); T.chatErr = talkErrText(e);
+    if (!b64) { T.q = text; const q = document.getElementById('talkQ'); if (q) q.value = text; } // вопрос не теряем
+  }
+  T.chatPhase = 'idle'; chatUpdate();
+}
+function chatSend() {
+  const q = document.getElementById('talkQ'); if (!q) return;
+  const text = q.value.trim(); if (!text) return;
+  q.value = ''; S.talk.q = '';
+  chatAsk(text);
+}
+async function chatMic() {
+  const T = S.talk;
+  if (T.chatPhase === 'busy') return;
+  if (T.phase !== 'idle') return toast('Сначала закончи основную запись');
+  if (T.chatPhase !== 'rec') {
+    T.chatErr = ''; stopSpeak(); if (player && player.playing) player.pause();
+    try { await talk.startRec(); } catch (e) { T.chatErr = 'Нет доступа к микрофону. Разреши его в настройках браузера.'; return chatUpdate(); }
+    T.chatPhase = 'rec'; clearTimeout(chatTimer);
+    chatTimer = setTimeout(() => { if (S.talk.chatPhase === 'rec') chatMic(); }, 90000);
+    return chatUpdate();
+  }
+  clearTimeout(chatTimer);
+  T.chatPhase = 'busy'; chatUpdate();
+  try {
+    const blob = await talk.stopRec();
+    const { b64, seconds } = await talk.toWavBase64(blob);
+    if (seconds < 0.8) throw new Error('short');
+    T.chatPhase = 'idle';
+    return chatAsk('', b64);
+  } catch (e) {
+    console.warn(e); T.chatErr = talkErrText(e); T.chatPhase = 'idle'; chatUpdate();
+  }
+}
+function talkLeave() { clearInterval(talkTimer); clearTimeout(chatTimer); const T = S.talk; if (T.phase === 'rec' || T.chatPhase === 'rec') { talk.cancelRec(); T.phase = 'idle'; if (T.chatPhase === 'rec') T.chatPhase = 'idle'; } }
 async function talkMic() {
   const T = S.talk;
   if (T.phase === 'busy') return;
+  if (T.chatPhase !== 'idle' && T.phase !== 'rec') return toast('Сначала закончи вопрос учителю');
   if (T.phase !== 'rec') {
     T.err = ''; T.trace = '';
     stopSpeak(); if (player && player.playing) player.pause();
@@ -1652,7 +1736,10 @@ document.addEventListener('click', async (e) => {
   if (a === 'talk-mic') return talkMic();
   if (a === 'talk-topic') { S.talk.topic = el.dataset.t; return renderTalk(); }
   if (a === 'talk-save') return talkSaveCards(true);
-  if (a === 'talk-new') { if (S.talk.attempts.length && !confirm('Начать новую историю? Текущая останется в истории занятий.')) return; S.talk = { phase: 'idle', topic: '', attempts: [], saved: [] }; return renderTalk(); }
+  if (a === 'chat-mic') return chatMic();
+  if (a === 'chat-send') return chatSend();
+  if (a === 'chat-q') return chatAsk(trUi(el.dataset.t));
+  if (a === 'talk-new') { if (S.talk.attempts.length && !confirm('Начать новую историю? Текущая останется в истории занятий.')) return; S.talk = { phase: 'idle', topic: '', attempts: [], saved: [], chat: [], chatPhase: 'idle', q: '', chatErr: '' }; return renderTalk(); }
   // учёба
   if (a === 'dir') { S.settings.dir = S.settings.dir === 'de' ? 'ru' : 'de'; saveSettings(); return renderStudy(); }
   if (a === 'set') return setMenu(el.dataset.k);

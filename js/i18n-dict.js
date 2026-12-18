@@ -2014,5 +2014,70 @@ export const DICT = {
 "Перевірено за * с · *",
 "Checked in * s · *",
 "Geprüft in * s · *"
+],
+"Спросить учителя": [
+"Запитати вчителя",
+"Ask the teacher",
+"Lehrer fragen"
+],
+"Уточни момент, попроси сказать по-другому или привести примеры — можно писать или говорить.": [
+"Уточни момент, попроси сказати інакше чи навести приклади — можна писати або говорити.",
+"Ask about a point, ask for another way to say it or for examples — type or speak.",
+"Frag nach einer Stelle, bitte um eine andere Formulierung oder um Beispiele – schreiben oder sprechen."
+],
+"Вопрос или продолжение…": [
+"Запитання або продовження…",
+"Question or continuation…",
+"Frage oder Fortsetzung…"
+],
+"Отправить": [
+"Надіслати",
+"Send",
+"Senden"
+],
+"Сказать голосом": [
+"Сказати голосом",
+"Speak",
+"Sprechen"
+],
+"Остановить запись": [
+"Зупинити запис",
+"Stop recording",
+"Aufnahme stoppen"
+],
+"Как сказать по-другому?": [
+"Як сказати інакше?",
+"How else can I say it?",
+"Wie kann ich es anders sagen?"
+],
+"Приведи примеры": [
+"Наведи приклади",
+"Give me examples",
+"Gib mir Beispiele"
+],
+"Объясни ошибки подробнее": [
+"Поясни помилки докладніше",
+"Explain the mistakes in more detail",
+"Erklär die Fehler genauer"
+],
+"Учитель не смог ответить. Проверь интернет и попробуй ещё раз.": [
+"Вчитель не зміг відповісти. Перевір інтернет і спробуй ще раз.",
+"The teacher couldn't answer. Check your internet and try again.",
+"Der Lehrer konnte nicht antworten. Prüf das Internet und versuch es erneut."
+],
+"Слишком коротко — скажи чуть больше.": [
+"Занадто коротко — скажи трохи більше.",
+"Too short — say a bit more.",
+"Zu kurz – sag etwas mehr."
+],
+"Сначала закончи вопрос учителю": [
+"Спочатку закінчи запитання вчителю",
+"Finish your question to the teacher first",
+"Beende zuerst deine Frage an den Lehrer"
+],
+"Сначала закончи основную запись": [
+"Спочатку закінчи основний запис",
+"Finish the main recording first",
+"Beende zuerst die Hauptaufnahme"
 ]
 };

@@ -126,3 +126,25 @@ export async function checkSpeech({ b64, key, learn = 'de', native = 'ru', topic
     errors: (Array.isArray(j.errors) ? j.errors : []).map((e) => ({ wrong: str(e.wrong), right: str(e.right), why: str(e.why), rule: str(e.rule), sentence: str(e.sentence), tr: str(e.tr) })).filter((e) => e.right || e.wrong).slice(0, 8)
   };
 }
+
+// ---------- продолжение разговора: вопрос текстом или голосом по своей истории ----------
+export async function chatTurn({ key, learn = 'de', native = 'ru', topic = '', attempts = [], history = [], text = '', b64 = '' }) {
+  const L = LN[learn], N = LN[native];
+  const ctx = attempts.map((a, i) => `Attempt ${i + 1}: student said «${a.heard}» → correct version «${a.corrected}»; mistakes: ${a.errors.map((e) => `«${e.wrong}» → «${e.right}» (${e.rule})`).join('; ') || 'none'}`).join('\n');
+  const hist = history.length ? 'Conversation so far:\n' + history.map((m) => (m.r === 'me' ? 'Student: ' : 'Teacher: ') + m.t).join('\n') + '\n\n' : '';
+  const prompt = `You are the student's friendly, precise ${L} teacher (the student's native language: ${N}). The student just practised speaking ${L}${topic ? ` about «${topic}»` : ''} and now continues the conversation with you.\n${ctx}\n\n${hist}` +
+    `The student now ${b64 ? 'says this (audio attached)' : 'writes'}:${text ? ' «' + text + '»' : ''}\n\n` +
+    'Return ONLY JSON, no markdown: {"you":"…","reply":"…"}\n' +
+    `you — exact transcript of the student's message (for audio: what was said, in whatever language; for text: the text itself).\n` +
+    `reply — your answer. Rules: answer in ${N}, short and concrete (max about 120 words). Every ${L} phrase or example is written in ${L}. ` +
+    `If asked how to say something differently → 2–3 variants, each with a one-line note on the difference (formal/casual, nuance). If asked for examples → 3 short examples with ${N} translation. ` +
+    `If the student answers or continues the story in ${L}, first reply as a conversation partner in ${L} (1–2 simple sentences), then briefly point out their mistakes in ${N}. ` +
+    'Plain text only: no markdown, no asterisks, no bullet symbols other than "–"; line breaks are fine.';
+  const parts = [{ text: prompt }];
+  if (b64) parts.push({ inlineData: { mimeType: 'audio/wav', data: b64 } });
+  const out = await ask(parts, key);
+  const m = out.match(/\{[\s\S]*\}/);
+  if (!m) throw new Error('пустой ответ');
+  const j = JSON.parse(m[0]);
+  return { you: str(j.you), reply: str(j.reply).replace(/\*\*/g, '').replace(/^\* /gm, '– ') };
+}
