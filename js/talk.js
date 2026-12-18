@@ -56,28 +56,39 @@ export async function toWavBase64(blob) {
 }
 
 // ---------- Gemini ----------
-// Для проверки речи нужна модель посильнее, чем для подсказок: сначала Flash, потом запасные
-const MODELS = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite'];
-let okModel = null;
-async function call(model, key, parts, thinkingOff) {
+// Для проверки речи нужна модель посильнее, чем для подсказок. У Gemini 3.x «размышления» включены по умолчанию
+// и тормозят ответ на минуты, поэтому просим минимальный уровень (thinkingLevel); у 2.5 — бюджет 0.
+const MODELS = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.5-flash'];
+const THINK = [{ thinkingLevel: 'minimal' }, { thinkingBudget: 0 }, null];
+const TIMEOUT = 45000; // дольше не ждём — пробуем более быструю модель
+let okModel = null, okThink = {};
+export let lastInfo = { model: '', ms: 0 };
+async function call(model, key, parts, think) {
   const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(key);
   const generationConfig = { maxOutputTokens: 4096, temperature: 0.2, responseMimeType: 'application/json' };
-  if (thinkingOff) generationConfig.thinkingConfig = { thinkingBudget: 0 };
-  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts }], generationConfig }) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) { const err = new Error((j.error && j.error.message) || ('gemini ' + r.status)); err.status = r.status; throw err; }
-  return ((j.candidates || [])[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
+  if (think) generationConfig.thinkingConfig = think;
+  const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), TIMEOUT);
+  try {
+    const r = await fetch(url, { method: 'POST', signal: ctl.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts }], generationConfig }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { const err = new Error((j.error && j.error.message) || ('gemini ' + r.status)); err.status = r.status; throw err; }
+    return ((j.candidates || [])[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('').trim();
+  } catch (e) { if (e.name === 'AbortError') { const err = new Error('timeout'); err.status = 408; throw err; } throw e; }
+  finally { clearTimeout(tm); }
 }
 async function ask(parts, key) {
   const chain = [...new Set([okModel, ...MODELS].filter(Boolean))];
   let last;
+  const t0 = performance.now();
   for (const m of chain) {
-    for (const off of [true, false]) {
-      try { const out = await call(m, key, parts, off); okModel = m; return out; }
+    const variants = okThink[m] !== undefined ? [okThink[m]] : THINK;
+    for (const th of variants) {
+      try { const out = await call(m, key, parts, th); okModel = m; okThink[m] = th; lastInfo = { model: m, ms: performance.now() - t0 }; return out; }
       catch (e) {
         last = e;
         if (e.status === 429 || e.status === 401 || e.status === 403) throw e;
-        if (!(e.status === 400 && off)) break;
+        if (e.status === 400 && th) { delete okThink[m]; continue; } // этот способ отключить размышления модель не знает — следующий
+        break; // таймаут или сбой сервера — следующая модель
       }
     }
   }

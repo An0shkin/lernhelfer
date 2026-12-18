@@ -2009,5 +2009,10 @@ export const DICT = {
 "Почати нову історію? Поточна залишиться в історії занять.",
 "Start a new story? The current one stays in your practice history.",
 "Neue Geschichte beginnen? Die aktuelle bleibt im Übungsverlauf."
+],
+"Проверено за * с · *": [
+"Перевірено за * с · *",
+"Checked in * s · *",
+"Geprüft in * s · *"
 ]
 };

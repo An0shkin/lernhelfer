@@ -1345,7 +1345,7 @@ function talkAttemptHtml(at, n, last) {
   const L = learnL();
   const errs = at.errors;
   return `<div class="talk-att">
-    ${at.feedback ? `<div class="talk-fb" translate="no">${esc(at.feedback)}</div>` : ''}
+    ${at.feedback ? `<div class="talk-fb" translate="no">${esc(at.feedback)}</div>` : ''}${at.sec ? `<div class="muted" translate="no" style="margin-top:6px">Проверено за ${at.sec} с · ${esc(at.model || '')}</div>` : ''}
     ${at.fixed && at.fixed.length ? `<div class="talk-fixed">${at.fixed.map((f) => `<span class="chip ok" lang="${L}">✓ ${esc(f)}</span>`).join('')}</div>` : ''}
     <div class="talk-lbl">Что прозвучало</div>
     <div class="talk-txt" lang="${L}">${at.heard ? markFrags(at.heard, errs.map((e) => e.wrong), 'bad') : '<span class="muted">Речь не распознана. Попробуй говорить ближе к микрофону.</span>'}</div>
@@ -1412,7 +1412,7 @@ async function talkMic() {
     if (seconds < 1.5) throw new Error('short');
     const prev = T.attempts[T.attempts.length - 1] || null;
     const at = await talk.checkSpeech({ b64, key: S.settings.geminiKey, learn: learnL(), native: nativeL(), topic: T.topic.trim(), prev });
-    at.at = Date.now();
+    at.at = Date.now(); at.sec = Math.round(talk.lastInfo.ms / 1000); at.model = talk.lastInfo.model;
     T.attempts.push(at);
     await talkLog();
     if (T.attempts.length >= 2) await talkSaveCards(false); // после повторной попытки — карточки сами
