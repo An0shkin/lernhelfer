@@ -120,9 +120,14 @@ export class BookPlayer {
       if (!this.cache.has(this.key(this.page, this.si))) { this.status = 'Озвучиваю…'; this.emit(); }
       url = await this.audioFor(this.page, this.si, this.sents);
     } catch (e) {
-      this.h.toast('Ошибка нейроголоса: ' + e.message); this.engine = 'system'; this.status = ''; this.emit();
-      return this.playCurrent();
+      // одна неудачная фраза не должна отключать хороший голос на всю книгу: пропускаем её, и только после 3 сбоев подряд переходим на голос устройства
+      this.cache.delete(this.key(this.page, this.si));
+      this.fails = (this.fails || 0) + 1;
+      if (this.fails >= 3) { this.h.toast('Ошибка нейроголоса: ' + e.message); this.engine = 'system'; this.status = ''; this.emit(); return this.playCurrent(); }
+      this.status = 'Пропускаю предложение…'; this.emit();
+      return this.next(true);
     }
+    this.fails = 0;
     if (this.token !== my || !this.active) return;
     this.status = ''; this.emit();
     this.switching = true;

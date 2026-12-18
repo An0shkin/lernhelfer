@@ -88,10 +88,28 @@ function wav(pcm, sr) {
   return buf;
 }
 
+// espeak иногда выдаёт «ç» (ich-Laut) как c + отдельный значок (в таблице фонем он под номером 140), а в самом голосе
+// всего 130 символов и «ç» есть как один символ. Склеиваем их; любые другие номера вне таблицы голоса выбрасываем,
+// иначе модель падает с «indices element out of data bounds».
+const COMBINING_CEDILLA_ID = 140;
+export function fixIds(ids, cfg) {
+  const lim = cfg.num_symbols || 130, map = cfg.phoneme_id_map || {};
+  const pad = map['_'] ? map['_'][0] : 0;
+  const cId = map.c && map.c[0], cedId = map['ç'] && map['ç'][0];
+  const out = [];
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i];
+    if (id < lim) { out.push(id); continue; }
+    if (ids[i + 1] === pad) i++;
+    if (id === COMBINING_CEDILLA_ID && cedId !== undefined && out.length >= 2 && out[out.length - 1] === pad && out[out.length - 2] === cId) out[out.length - 2] = cedId;
+  }
+  return out;
+}
+
 async function synth(id, text) {
   const sid = +(id.split('#')[1] || 0);
   const { cfg, session } = await load(id);
-  const ids = await phonemize(text, cfg.espeak.voice);
+  const ids = fixIds(await phonemize(text, cfg.espeak.voice), cfg);
   const feeds = {
     input: new ort.Tensor('int64', BigInt64Array.from(ids.map(BigInt)), [1, ids.length]),
     input_lengths: new ort.Tensor('int64', BigInt64Array.from([BigInt(ids.length)]), [1]),
