@@ -1255,10 +1255,10 @@ export const DICT = {
 "Changes are saved automatically",
 "Änderungen werden sofort gespeichert"
 ],
-"Данные существительных: Wiktionary (CC BY-SA). Распознавание текста: Tesseract. Нейроголоса: Piper.": [
-"Дані іменників: Wiktionary (CC BY-SA). Розпізнавання тексту: Tesseract. Нейроголоси: Piper.",
-"Noun data: Wiktionary (CC BY-SA). Text recognition: Tesseract. Neural voices: Piper.",
-"Substantivdaten: Wiktionary (CC BY-SA). Texterkennung: Tesseract. Neuronale Stimmen: Piper."
+"Данные существительных: Wiktionary (CC BY-SA). Распознавание текста: Tesseract.": [
+"Дані іменників: Wiktionary (CC BY-SA). Розпізнавання тексту: Tesseract.",
+"Noun data: Wiktionary (CC BY-SA). Text recognition: Tesseract.",
+"Substantivdaten: Wiktionary (CC BY-SA). Texterkennung: Tesseract."
 ],
 "Сохранено": [
 "Збережено",
@@ -2080,10 +2080,10 @@ export const DICT = {
 "Finish the main recording first",
 "Beende zuerst die Hauptaufnahme"
 ],
-"— найдено голосов: * —": [
-"— знайдено голосів: * —",
-"— voices found: * —",
-"— Stimmen gefunden: * —"
+"— подходящих голосов: *, всего в браузере: * —": [
+"— підходящих голосів: *, усього в браузері: * —",
+"— matching voices: *, total in browser: * —",
+"— passende Stimmen: *, insgesamt im Browser: * —"
 ],
 "* · онлайн": [
 "* · онлайн",

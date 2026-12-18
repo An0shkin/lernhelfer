@@ -2,7 +2,6 @@ import { db, uid } from './db.js';
 import { imageFileToCanvas, openPdf, analyzeCanvas } from './ocr.js';
 import { translate, explain, posRu, speakGemini, stopGemini, geminiText, wordInContext } from './translate.js';
 import { BookPlayer } from './player.js';
-import { VOICES as NVOICES, supported as neuralOk, synth as neuralSynth } from './neural.js';
 import { lookup, ready as dictReady } from './dict.js';
 import { grade, newSrs, isNew, isDue, isLearned } from './srs.js';
 import { parseBook, isBookFile, pdfInfo } from './books.js';
@@ -93,8 +92,8 @@ function pickVoice(lang) {
 // остановить озвучку слова/фрагмента (чтение книги останавливается отдельно)
 let player = null;
 const wordAudio = new Audio();
-const BOOK_DEF = { de: 'de_DE-thorsten-medium', en: 'en_US-lessac-medium', ru: 'ru_RU-irina-medium', uk: 'uk_UA-ukrainian_tts-medium' };
-const bookVoice = (lang) => { const l = l2(lang); const bv = S.settings.bookVoices || {}; return bv[l] || (l === 'de' && S.settings.bookVoiceDe) || (l === 'ru' && S.settings.bookVoiceRu) || BOOK_DEF[l] || BOOK_DEF.de; };
+
+
 function stopSpeak() {
   if (!(player && player.active && player.engine === 'system') && 'speechSynthesis' in window) speechSynthesis.cancel();
   stopGemini();
@@ -104,15 +103,6 @@ async function speak(text, lang = 'de-DE') {
   if (!text) return;
   stopSpeak();
   if (player && player.playing) player.pause();
-  if (S.settings.tts === 'neural' && neuralOk()) {
-    try {
-      const b = await neuralSynth(bookVoice(lang), text);
-      if (wordAudio.src) URL.revokeObjectURL(wordAudio.src);
-      wordAudio.src = URL.createObjectURL(b);
-      await wordAudio.play();
-      return;
-    } catch (e) { console.warn(e); toast('Нейроголос недоступен, читаю голосом устройства'); }
-  }
   if (S.settings.tts === 'gemini' && S.settings.geminiKey) {
     try { await speakGemini(text, S.settings.geminiKey, S.settings.ttsModel, lang); return; }
     catch (e) { console.warn(e); toast('Голос Gemini недоступен, читаю системным голосом'); }
@@ -331,7 +321,7 @@ function renderLibrary() {
   }).join('');
   $app.innerHTML = `<div class="screen">
     <div class="head"><div class="wrap" style="gap:0">
-      <div class="headrow"><div style="flex:1"><div class="sub">Lernhelfer</div><h1>Библиотека</h1></div><button class="icon-btn" data-act="nav" data-v="settings" aria-label="Настройки">${I.gear}</button></div>
+      <div class="headrow"><div style="flex:1"><div class="sub">Lernhelfer · <span translate="no">${BUILD}</span></div><h1>Библиотека</h1></div><button class="icon-btn" data-act="nav" data-v="settings" aria-label="Настройки">${I.gear}</button></div>
       <button class="btn" data-act="pick" data-input="fileCamera" style="width:100%;margin-top:12px">${I.cam}Сфотографировать страницу</button>
       <div class="row2" style="margin-top:10px"><button class="btn ghost small" data-act="pick" data-input="fileAny">${I.img}Фото или PDF</button><button class="btn ghost small" data-act="pick" data-input="fileBook">${I.book}Книга</button></div>
     </div></div>
@@ -905,7 +895,6 @@ function ensurePlayer() {
     onState: () => drawPlayerBar(),
     meta: () => ({ title: player.doc.title, author: player.doc.author }),
     total: () => player.doc.pages,
-    voice: (lang) => ({ engine: S.settings.bookEngine === 'system' ? 'system' : 'neural', voice: bookVoice(lang) }),
     lang: () => docLang(player.doc),
     systemVoice: (lang) => pickVoice(lang),
     toast,
@@ -940,12 +929,11 @@ function drawPlayerBar() {
 }
 function playerSheet() {
   if (!player) return;
-  const l = player.lang || 'de', eng = S.settings.bookEngine === 'system' ? 'system' : 'neural';
+  const l = player.lang || 'de';
   openModal(`<h3>Голос чтения</h3><div style="display:flex;flex-direction:column;gap:12px">
-    <label class="f">Чем читать<select data-set="bookEngine">${opt('neural', eng, 'Нейроголос Piper — и с выключенным экраном')}${opt('system', eng, 'Голос устройства')}</select></label>
-    ${eng === 'neural' ? `<label class="f">Голос (${LNAME[l].toLowerCase()})<select data-set="bookVoices.${l}">${NVOICES[l].map((v) => opt(v.id, bookVoice(l), v.name)).join('')}</select></label>` : `<label class="f">Голос устройства (${LNAME[l].toLowerCase()})<select data-set="voices.${l}">${voiceOptions(l, voicePref(l))}</select></label>`}
+    <label class="f">Голос устройства (${LNAME[l].toLowerCase()})<select data-set="voices.${l}">${voiceOptions(l, voicePref(l))}</select></label>
     <div><div style="font-size:14px;font-weight:500;margin-bottom:6px">Скорость</div><div class="speeds">${[0.75, 0.9, 1, 1.15, 1.25, 1.5].map((r) => `<button class="hr" data-act="pl-speed" data-r="${r}" aria-pressed="${player.rate === r}">${String(r).replace('.', ',')}×</button>`).join('')}</div></div>
-    <div class="muted">Новый голос включается сразу, с текущего предложения. Первый раз голос скачивается (≈60 МБ).</div>
+    <div class="muted">Новый голос включается сразу, с текущего предложения. Чтение работает только при включённом экране.</div>
   </div>`, 'center');
 }
 async function startReading(fromWord = -1) {
@@ -1321,7 +1309,7 @@ function stopAutoplay() { autoStop = true; if ('speechSynthesis' in window) spee
 // ============ РАЗГОВОР ============
 // Рассказываешь вслух → Gemini расшифровывает, исправляет и объясняет → пробуешь ещё раз → карточки из ошибок
 const TALK_TOPICS = ['Мой день', 'Работа и учёба', 'Выходные', 'Планы на будущее', 'Любимая еда', 'Путешествие'];
-const BUILD = '18.12 · g'; // метка версии: видно, что открыта свежая сборка
+const BUILD = 'v18.12h'; // метка версии: видно, что открыта свежая сборка
 const TALK_MAX = 180; // секунд записи
 let talkTimer = 0;
 function fmtSec(t) { t = Math.max(0, Math.floor(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
@@ -1381,7 +1369,7 @@ function renderTalk() {
     body = n ? micBox + res + chatHtml() : intro + micBox;
   }
   $app.innerHTML = `<div class="screen">
-    <div class="head"><div class="wrap" style="gap:0"><div class="sub">Тренинг речи · ${LNAME[learnL()]} · <span translate="no">${BUILD}</span></div><h1>Разговор</h1></div></div>
+    <div class="head"><div class="wrap" style="gap:0"><div class="sub">Тренинг речи · ${LNAME[learnL()]}</div><h1>Разговор</h1></div></div>
     <div class="scroll"><div class="wrap">${body}</div></div>
     ${nav('talk')}</div>`;
   const inp = document.getElementById('talkTopic');
@@ -1572,12 +1560,13 @@ function cardSheet(id) {
 // Голоса устройства: показываем все, различаем по voiceURI (на Android у нескольких голосов бывает одинаковое имя)
 function voiceOptions(lang, cur) {
   if ('speechSynthesis' in window) voices = speechSynthesis.getVoices();
-  const list = voices.filter((v) => v.lang && v.lang.toLowerCase().replace('_', '-').startsWith(lang));
+  const LC3 = { de: 'deu', en: 'eng', ru: 'rus', uk: 'ukr' };
+  const list = voices.filter((v) => { const c = (v.lang || '').toLowerCase().replace('_', '-'); return c.startsWith(lang) || c.startsWith(LC3[lang]) || /^(deutsch|german)/i.test(v.name) && lang === 'de'; });
   const auto = pickVoice(TTS[lang] || lang);
   const dup = (v) => list.filter((x) => x.name === v.name).length > 1;
   const label = (v, i) => v.name + (dup(v) ? ' · ' + (v.voiceURI && v.voiceURI !== v.name ? v.voiceURI : '№' + (i + 1)) : '') + (v.localService === false ? ' · онлайн' : '');
   const selected = list.find((v) => v.voiceURI === cur) || list.find((v) => v.name === cur);
-  return `<option value="">Автоматически${auto ? ' (' + esc(auto.name) + ')' : ''}</option>` + list.map((v, i) => `<option value="${esc(v.voiceURI || v.name)}" ${v === selected ? 'selected' : ''}>${esc(label(v, i))}</option>`).join('') + `<option disabled>— найдено голосов: ${list.length} —</option>`;
+  return `<option value="">Автоматически${auto ? ' (' + esc(auto.name) + ')' : ''}</option>` + list.map((v, i) => `<option value="${esc(v.voiceURI || v.name)}" ${v === selected ? 'selected' : ''}>${esc(label(v, i))}</option>`).join('') + `<option disabled>— подходящих голосов: ${list.length}, всего в браузере: ${voices.length} —</option>`;
 }
 const VOICE_SAMPLE = { de: 'Guten Tag! So klingt diese Stimme.', en: 'Hello! This is how this voice sounds.', ru: 'Здравствуйте! Так звучит этот голос.', uk: 'Добрий день! Так звучить цей голос.' };
 const LNAME = { de: 'Немецкий', en: 'Английский', ru: 'Русский', uk: 'Українська' };
@@ -1586,7 +1575,7 @@ const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? 'selected' : 
 const sec = (title, body, id) => `<section class="section st-sec"${id ? ` id="${id}"` : ''}><h2>${title}</h2>${body}</section>`;
 function renderSettings() {
   const st = S.settings, L = learnL(), N = nativeL();
-  const neuralSel = (l, key) => `<select data-set="bookVoices.${l}">${NVOICES[l].map((v) => opt(v.id, bookVoice(l), v.name)).join('')}</select>`;
+
   $app.innerHTML = `<div class="screen"><div class="rhead"><button class="icon-btn" data-act="nav" data-v="library" aria-label="Назад">${I.back}</button><div class="title">Настройки</div></div>
     <div class="scroll"><div class="wrap">
       <div class="muted" style="text-align:center;margin:-4px 0 2px">Изменения сохраняются сразу</div>
@@ -1601,16 +1590,13 @@ function renderSettings() {
         <div class="muted">${cloud.user ? 'Ключ хранится в вашем аккаунте и появится на всех ваших устройствах.' : 'Ключ хранится только на этом устройстве.'} Нужен для «Объяснить проще», перевода по контексту и голоса Gemini.</div>
         <details class="adv"><summary>Модель</summary><label class="f">Модель Gemini<input type="text" data-set="model" value="${esc(st.model)}"></label></details>`)}
       ${sec('Озвучка слов и фрагментов', `
-        <label class="f">Голос<select data-set="tts">${opt('system', st.tts || 'system', 'Голос устройства (бесплатно, без интернета)')}${neuralOk() ? opt('neural', st.tts, 'Нейроголос Piper (бесплатно, скачивается один раз)') : ''}${opt('gemini', st.tts, 'Gemini — самый естественный (нужен ключ, есть лимит)')}</select></label>
-        ${st.tts === 'neural' ? `<label class="f">Нейроголос: ${LNAME[L].toLowerCase()}${neuralSel(L)}</label><label class="f">Нейроголос: ${LNAME[N].toLowerCase()}${neuralSel(N)}</label>` : st.tts === 'gemini' ? '' : `
+        <label class="f">Голос<select data-set="tts">${opt('system', st.tts || 'system', 'Голос устройства (бесплатно, без интернета)')}${opt('gemini', st.tts, 'Gemini — самый естественный (нужен ключ, есть лимит)')}</select></label>
+        ${st.tts === 'gemini' ? '' : `
         <label class="f">Голос устройства: ${LNAME[L].toLowerCase()}<select data-set="voices.${L}">${voiceOptions(L, voicePref(L))}</select></label>
         <label class="f">Голос устройства: ${LNAME[N].toLowerCase()}<select data-set="voices.${N}">${voiceOptions(N, voicePref(N))}</select></label>
         <div class="muted">Лучше звучат голоса с пометкой Premium или Enhanced. На Mac: Системные настройки → Универсальный доступ → Устная речь → Системный голос → Управлять голосами.</div>`}
         <button class="btn ghost small" data-act="tts-test">Проверить голос</button>`)}
-      ${sec('Чтение книг вслух', `
-        <label class="f">Чем читать<select data-set="bookEngine">${opt('neural', st.bookEngine === 'system' ? 'system' : 'neural', 'Нейроголос Piper — играет и с выключенным экраном')}${opt('system', st.bookEngine === 'system' ? 'system' : 'neural', 'Голос устройства — только при включённом экране')}</select></label>
-        ${['de', 'en', 'ru', 'uk'].map((l) => `<label class="f">Книги: ${LNAME[l].toLowerCase()}${neuralSel(l)}</label>`).join('')}
-        <div class="muted">Нейроголос работает прямо на устройстве, бесплатно и без лимитов. Каждый голос скачивается один раз. Голос можно поменять и прямо во время чтения — кнопкой ⚙ в плеере.</div>`)}
+      ${sec('Чтение книг вслух', `<div class="muted">Книги читает голос устройства — тот, что выбран выше (для языка книги). Его можно сменить и во время чтения кнопкой ⚙ в плеере. Читает только при включённом экране.</div>`)}
       ${sec('Учёба', `<label class="f">Слов в наборе (новый набор начинается автоматически)<select data-set="setSize" data-num="1">${[100, 150, 200].map((n) => opt(String(n), String(st.setSize), String(n))).join('')}</select></label>`)}
       <section class="section st-sec" id="notifySec">${notifyHtml()}</section>
       ${sec('Аккаунт и синхронизация', cloud.user ? `<div>Вы вошли как <b translate="no">${esc(cloud.user.email)}</b></div>
@@ -1619,7 +1605,7 @@ function renderSettings() {
         <button class="btn" data-act="nav" data-v="auth">Войти или создать аккаунт</button>`)}
       ${sec('Резервная копия', `<div class="muted">Можно дополнительно сохранить слова файлом: скачать здесь и при необходимости загрузить обратно.</div>
         <div class="row2"><button class="btn ghost small" data-act="export">Скачать слова</button><button class="btn ghost small" data-act="pick" data-input="fileBackup">Загрузить файл</button></div>`)}
-      <div class="muted" style="text-align:center">Данные существительных: Wiktionary (CC BY-SA). Распознавание текста: Tesseract. Нейроголоса: Piper.</div>
+      <div class="muted" style="text-align:center">Данные существительных: Wiktionary (CC BY-SA). Распознавание текста: Tesseract.</div>
     </div></div></div>`;
   updateNotifySec();
 }
@@ -1636,7 +1622,7 @@ async function settingChanged(el) {
   if (path[0] === 'ui') { setUiLang(v); return S.view === 'auth' ? renderAuth() : renderSettings(); }
   if (path[0] === 'tts') return renderSettings();
   if (path[0] === 'voices' && !(player && player.active && player.playing)) { stopSpeak(); speakSystem(VOICE_SAMPLE[path[1]] || VOICE_SAMPLE.de, TTS[path[1]] || 'de-DE'); } // пробный звук нового голоса
-  if (path[0] === 'bookEngine' || path[0] === 'bookVoices' || (path[0] === 'voices' && player && player.engine === 'system')) { if (player && player.active) player.applyVoice(); if (path[0] === 'bookEngine' && $modal.innerHTML) playerSheet(); }
+  if (path[0] === 'voices' && player && player.active) player.applyVoice();
   if (el.type !== 'password' && el.type !== 'text') toast('Сохранено');
 }
 let setT = 0;
@@ -1766,7 +1752,7 @@ document.addEventListener('click', async (e) => {
   if (a === 'card-del') { if (!confirm('Удалить карточку?')) return; await db.del('cards', el.dataset.id); S.cards = S.cards.filter((c) => c.id !== el.dataset.id); closeModal(); return render(); }
   if (a === 'goto-src') { const c = S.cards.find((x) => x.id === el.dataset.id); closeModal(); return openDoc(c.docId, (c.pageN || 1) - 1); }
   // настройки
-  if (a === 'tts-test') { if (S.settings.tts === 'neural') toast('Первый раз голос скачивается — подождите немного'); const L = learnL(); return speak(L === 'en' ? 'the circuit breaker' : 'der Sicherungsbereich', TTS[L]); }
+  if (a === 'tts-test') { const L = learnL(); return speak(L === 'en' ? 'the circuit breaker' : 'der Sicherungsbereich', TTS[L]); }
   if (a === 'n-hour') {
     const h = +el.dataset.h, t = [...nTimes()];
     const next = t.includes(h) ? t.filter((x) => x !== h) : [...t, h].sort((x, y) => x - y);
