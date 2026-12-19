@@ -1,3 +1,4 @@
+import { topicsForPrompt, cleanTopic } from './topics.js';
 // Разговорный тренинг: запись голоса → WAV 16 кГц → Gemini проверяет речь и объясняет ошибки.
 const LN = { de: 'German', en: 'English', ru: 'Russian', uk: 'Ukrainian' };
 
@@ -102,13 +103,14 @@ export async function checkSpeech({ b64, key, learn = 'de', native = 'ru', topic
   const L = LN[learn], N = LN[native];
   let prompt = `You are a friendly, precise ${L} teacher. The student (native language: ${N}, learning ${L}) tells a thought or a short story aloud${topic ? ` on the topic «${topic}»` : ''}. Listen to the audio carefully.\n` +
     'Return ONLY JSON, no markdown:\n' +
-    '{"heard":"…","corrected":"…","errors":[{"wrong":"…","right":"…","why":"…","rule":"…","sentence":"…","tr":"…"}],"fixed":["…"],"feedback":"…"}\n' +
+    '{"heard":"…","corrected":"…","errors":[{"wrong":"…","right":"…","why":"…","rule":"…","topic":"…","sentence":"…","tr":"…"}],"fixed":["…"],"feedback":"…"}\n' +
     `heard — exact transcript of what the student said in ${L}, WITH all their mistakes, do not fix anything. If there is no speech, "".\n` +
     `corrected — the same story in correct, natural ${L}: keep the student's meaning, words and level, change only what is wrong or sounds unnatural.\n` +
     'errors — each real mistake (grammar, word order, word choice, gender/case, verb forms; pronunciation only if it turned the word into a different word). Max 8, most important first. ' +
     '"wrong" — the fragment exactly as in heard; "right" — the corrected fragment exactly as in corrected; ' +
     `"why" — short explanation in ${N}, 1 sentence; "rule" — name of the grammar topic in ${N}, 1–3 words; ` +
     `"sentence" — the full corrected sentence that contains the fix; "tr" — translation of that sentence into ${N}.\n` +
+    (learn === 'de' ? 'topic — the id of the grammar topic of this mistake. Choose EXACTLY ONE id from the list below, copied character by character. If no topic fits, use "other". Never invent ids. Classify the mistake that is really in the text; do not guess.\n' + topicsForPrompt() + '\n' : '') +
     `feedback — 1–2 short sentences in ${N}: what was good and the one main thing to practise.\n`;
   if (prev) {
     prompt += `\nThis is a REPEAT attempt of the same story. Target version from last time: «${prev.corrected}».\n` +
@@ -123,7 +125,7 @@ export async function checkSpeech({ b64, key, learn = 'de', native = 'ru', topic
   return {
     heard: str(j.heard), corrected: str(j.corrected), feedback: str(j.feedback),
     fixed: Array.isArray(j.fixed) ? j.fixed.map(str).filter(Boolean) : [],
-    errors: (Array.isArray(j.errors) ? j.errors : []).map((e) => ({ wrong: str(e.wrong), right: str(e.right), why: str(e.why), rule: str(e.rule), sentence: str(e.sentence), tr: str(e.tr) })).filter((e) => e.right || e.wrong).slice(0, 8)
+    errors: (Array.isArray(j.errors) ? j.errors : []).map((e) => ({ wrong: str(e.wrong), right: str(e.right), why: str(e.why), rule: str(e.rule), topic: cleanTopic(e.topic), sentence: str(e.sentence), tr: str(e.tr) })).filter((e) => e.right || e.wrong).slice(0, 8)
   };
 }
 

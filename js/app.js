@@ -8,6 +8,7 @@ import { parseBook, isBookFile, pdfInfo } from './books.js';
 import * as notify from './notify.js';
 import { setLang, startObserver, translateTree, t as trUi } from './i18n.js';
 import * as talk from './talk.js';
+import { logEvent, readStart, readTap, readEnd } from './learn.js';
 import { cloud, init as cloudInit, sync as cloudSync, fetchPageImage, signIn, signUp, resetPassword, setNewPassword, signOut, pending as cloudPending } from './cloud.js';
 
 const $app = document.getElementById('app');
@@ -512,7 +513,7 @@ async function openDoc(id, pageIdx) {
   S.reader = { doc, idx: pageIdx, total: doc.pages, page: null, url: null, zoom: 1, sel: -1, info: null, popTr: false, popEx: false, exText: '', sentRu: '' };
   go('reader');
 }
-function leaveReader() { stopSpeak(); if (player) player.stop(); if (S.reader && S.reader.url) URL.revokeObjectURL(S.reader.url); S.reader = null; }
+function leaveReader() { readEnd(); stopSpeak(); if (player) player.stop(); if (S.reader && S.reader.url) URL.revokeObjectURL(S.reader.url); S.reader = null; }
 
 function renderReader() {
   const R = S.reader;
@@ -547,6 +548,7 @@ async function loadPage(i) {
   const page = await db.get('pages', R.doc.id + ':' + (i + 1));
   if (!S.reader || S.reader !== R || R.idx !== i) return;
   if (!page) { pg.innerHTML = `<div class="processing">Страница ${i + 1} ещё распознаётся…</div>`; pg.style.width = '100%'; return; }
+  readStart({ doc: R.doc.id, pg: i + 1, nf: () => (S.reader && S.reader.page && S.reader.page.words ? S.reader.page.words.length : 0), lang: docLang(R.doc), aud: !!(player && player.playing) });
   if (page.kind === 'text') {
     R.page = page; prepText(page);
     if (R.doc.kind === 'book' && R.doc.lastPage !== i) { R.doc.lastPage = i; db.put('docs', R.doc); }
@@ -862,6 +864,7 @@ async function pickWord(i) {
   const lang = docLang(R.doc), o = trOpts(R.doc);
   const lk = lang === 'de' ? await lookup(raw) : plainLk(raw);
   const base = lk.isNoun ? lk.lemma : lk.word;
+  logEvent({ k: 'w', w: String(base || raw).toLowerCase(), lang, doc: R.doc.id, pg: R.idx + 1 }); readTap();
   const sentence = sentenceOf(R.page, w);
   const ph = phraseFor(R.page, i, lang);
   let tr = { tr: '', dict: [] };
@@ -1001,6 +1004,7 @@ function drawRangePop(host) {
 async function finishRange() {
   const R = S.reader, P = R.page, r = R.rng; if (!r) return;
   r.done = true; r.text = rangeText(P, r.a, r.b); r.ru = ''; r.err = '';
+  logEvent({ k: 'p', len: r.text.length, lang: docLang(R.doc), doc: R.doc.id, pg: R.idx + 1 }); readTap();
   R.sel = -1;
   drawPage();
   try { r.ru = (await translate(r.text, trOpts(R.doc))).tr; } catch (e) { r.err = 'Нет перевода: проверь интернет'; }
@@ -1309,7 +1313,7 @@ function stopAutoplay() { autoStop = true; if ('speechSynthesis' in window) spee
 // ============ РАЗГОВОР ============
 // Рассказываешь вслух → Gemini расшифровывает, исправляет и объясняет → пробуешь ещё раз → карточки из ошибок
 const TALK_TOPICS = ['Мой день', 'Работа и учёба', 'Выходные', 'Планы на будущее', 'Любимая еда', 'Путешествие'];
-const BUILD = 'v18.12j'; // метка версии: видно, что открыта свежая сборка
+const BUILD = 'v19.0a'; // метка версии: видно, что открыта свежая сборка
 const TALK_MAX = 180; // секунд записи
 let talkTimer = 0;
 function fmtSec(t) { t = Math.max(0, Math.floor(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
@@ -1525,8 +1529,10 @@ async function talkSaveCards(manual) {
 async function talkLog() {
   const T = S.talk, at = T.attempts[T.attempts.length - 1];
   const log = (await db.kvGet('talklog').catch(() => null)) || [];
-  log.push({ d: at.at, topic: T.topic.trim(), n: T.attempts.length, lang: learnL(), sec: 0, errors: at.errors.map((e) => ({ rule: e.rule, wrong: e.wrong, right: e.right })) });
+  log.push({ d: at.at, topic: T.topic.trim(), n: T.attempts.length, lang: learnL(), sec: 0, errors: at.errors.map((e) => ({ rule: e.rule, topic: e.topic, wrong: e.wrong, right: e.right })) });
   await db.kvSet('talklog', log.slice(-300)).catch(() => {});
+  at.errors.forEach((e) => logEvent({ k: 's', tp: e.topic || 'other', n: T.attempts.length, lang: learnL() }));
+  if (at.fixed && at.fixed.length) logEvent({ k: 'f', n: at.fixed.length, lang: learnL() });
 }
 
 // ============ СЛОВАРЬ ============
