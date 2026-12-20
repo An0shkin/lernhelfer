@@ -1,5 +1,5 @@
 // Офлайн-работа: сначала берём свежие файлы с сервера, а если сети/сервера нет — из кеша.
-const CACHE = 'lernhelfer-v6';
+const CACHE = 'lernhelfer-v7';
 self.addEventListener('install', () => { self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', (e) => {
@@ -30,7 +30,7 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = { body: e.data ? e.data.text() : '' }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'Lernhelfer', {
+  e.waitUntil(self.registration.showNotification(d.title || 'Booky', {
     body: d.body || 'Пора повторить слова',
     icon: './icons/icon-192.png', badge: './icons/icon-192.png',
     tag: 'lernhelfer-daily', renotify: true, data: { url: d.url || './#study' }

@@ -8,6 +8,7 @@ import { parseBook, isBookFile, pdfInfo } from './books.js';
 import * as notify from './notify.js';
 import { setLang, startObserver, translateTree, t as trUi } from './i18n.js';
 import * as talk from './talk.js';
+import * as motion from './motion.js';
 import { logEvent, readStart, readTap, readEnd } from './learn.js';
 import { cloud, init as cloudInit, sync as cloudSync, fetchPageImage, signIn, signUp, resetPassword, setNewPassword, signOut, pending as cloudPending } from './cloud.js';
 
@@ -162,6 +163,7 @@ function go(view, params = {}) {
   S.view = view;
   Object.assign(S, params);
   render();
+  motion.kick(10);
 }
 function render() {
   if (S.view === 'library') renderLibrary();
@@ -322,7 +324,7 @@ function renderLibrary() {
   }).join('');
   $app.innerHTML = `<div class="screen">
     <div class="head"><div class="wrap" style="gap:0">
-      <div class="headrow"><div style="flex:1"><div class="sub">Lernhelfer · <span translate="no">${BUILD}</span></div><h1>Библиотека</h1></div><button class="icon-btn" data-act="nav" data-v="settings" aria-label="Настройки">${I.gear}</button></div>
+      <div class="headrow"><div style="flex:1"><div class="sub">Booky · <span translate="no">${BUILD}</span></div><h1>Библиотека</h1></div><button class="icon-btn" data-act="nav" data-v="settings" aria-label="Настройки">${I.gear}</button></div>
       <button class="btn" data-act="pick" data-input="fileCamera" style="width:100%;margin-top:12px">${I.cam}Сфотографировать страницу</button>
       <div class="row2" style="margin-top:10px"><button class="btn ghost small" data-act="pick" data-input="fileAny">${I.img}Фото или PDF</button><button class="btn ghost small" data-act="pick" data-input="fileBook">${I.book}Книга</button></div>
     </div></div>
@@ -1313,7 +1315,7 @@ function stopAutoplay() { autoStop = true; if ('speechSynthesis' in window) spee
 // ============ РАЗГОВОР ============
 // Рассказываешь вслух → Gemini расшифровывает, исправляет и объясняет → пробуешь ещё раз → карточки из ошибок
 const TALK_TOPICS = ['Мой день', 'Работа и учёба', 'Выходные', 'Планы на будущее', 'Любимая еда', 'Путешествие'];
-const BUILD = 'v19.0a'; // метка версии: видно, что открыта свежая сборка
+const BUILD = 'v20.0'; // метка версии: видно, что открыта свежая сборка
 const TALK_MAX = 180; // секунд записи
 let talkTimer = 0;
 function fmtSec(t) { t = Math.max(0, Math.floor(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
@@ -1577,6 +1579,32 @@ function voiceOptions(lang, cur) {
 const VOICE_SAMPLE = { de: 'Guten Tag! So klingt diese Stimme.', en: 'Hello! This is how this voice sounds.', ru: 'Здравствуйте! Так звучит этот голос.', uk: 'Добрий день! Так звучить цей голос.' };
 const LNAME = { de: 'Немецкий', en: 'Английский', ru: 'Русский', uk: 'Українська' };
 const NAT_NAME = { de: 'Deutsch', en: 'English', ru: 'Русский', uk: 'Українська' };
+
+// ---------- анимация фона: настройки ----------
+function motionMode() { const m = S.settings.motion; return m === 'eco' || m === 'off' || m === 'full' ? m : 'auto'; }
+function motionHtml() {
+  const cur = motionMode(), eff = cur === 'auto' ? (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'off' : 'full') : cur;
+  const st = motion.sensorStatus();
+  const sens = eff !== 'full' ? '' : st === 'needs-permission' ? '<button class="btn ghost small" data-act="motion-perm">Включить движение телефона</button><div class="muted">Встряхните телефон — фон ускорится. На iPhone нужно разрешение.</div>'
+    : st === 'unsupported' ? '<div class="muted">Датчиков движения на этом устройстве нет — фон реагирует на нажатия и переходы.</div>'
+    : '<div class="muted">Встряхните телефон или резко качните влево-вправо — фон ускорится. Нажатия и переходы между экранами тоже его ускоряют.</div>';
+  return `<div class="motion-seg">${[['full', 'Полная'], ['eco', 'Эконом'], ['off', 'Выкл']].map(([v, n]) => `<button class="btn ${eff === v ? '' : 'ghost'} small" data-act="motion-set" data-v="${v}" type="button">${n}</button>`).join('')}</div>
+    <div class="muted">«Эконом» — меньше пятен и кадров, экономит заряд. «Выкл» — спокойный неподвижный фон.</div>${sens}`;
+}
+function geminiHelp() {
+  openModal(`<h3>Как получить ключ Gemini</h3><div class="keyhelp">
+    <div class="muted">Ключ бесплатный и нужен для «Объяснить проще», перевода по контексту, разговора и голоса Gemini.</div>
+    <a class="big" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Открыть Google AI Studio ↗</a>
+    <ol>
+      <li>Нажмите кнопку выше (откроется страница aistudio.google.com/apikey).</li>
+      <li>Войдите своим Google-аккаунтом и примите условия, если их покажут.</li>
+      <li>Нажмите «Create API key» («Создать ключ API»). Если спросят проект, выберите любой или создайте новый.</li>
+      <li>Скопируйте появившийся ключ: он длинный и обычно начинается с «AIza».</li>
+      <li>Вернитесь сюда, вставьте ключ в поле «Ключ Gemini API». Сохранение происходит само.</li>
+    </ol>
+    <div class="warn">Никому не показывайте ключ и не публикуйте его. Если ключ попал в чужие руки, удалите его на той же странице и создайте новый.</div>
+    <button class="btn" data-act="modal-close" type="button">Понятно</button></div>`, 'center');
+}
 const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${esc(label)}</option>`;
 const sec = (title, body, id) => `<section class="section st-sec"${id ? ` id="${id}"` : ''}><h2>${title}</h2>${body}</section>`;
 function renderSettings() {
@@ -1593,8 +1621,10 @@ function renderSettings() {
       ${sec('Перевод и ИИ-помощник', `
         <label class="tgl"><input type="checkbox" data-set="ctxGemini" ${st.ctxGemini !== false ? 'checked' : ''}><span>Переводить слово с учётом всего предложения (Gemini)<small>Видит отделяемые приставки, фразовые глаголы и устойчивые выражения. Без ключа приложение само ищет приставку в конце предложения.</small></span></label>
         <label class="f">Ключ Gemini API<input type="password" data-set="geminiKey" value="${esc(st.geminiKey)}" autocomplete="off" placeholder="бесплатно: aistudio.google.com → Get API key"></label>
+        <button class="linkinfo" data-act="gemini-help" type="button">ⓘ Как получить ключ: пошаговая инструкция</button>
         <div class="muted">${cloud.user ? 'Ключ хранится в вашем аккаунте и появится на всех ваших устройствах.' : 'Ключ хранится только на этом устройстве.'} Нужен для «Объяснить проще», перевода по контексту и голоса Gemini.</div>
         <details class="adv"><summary>Модель</summary><label class="f">Модель Gemini<input type="text" data-set="model" value="${esc(st.model)}"></label></details>`)}
+      ${sec('Анимация фона', motionHtml())}
       ${sec('Озвучка слов и фрагментов', `
         <label class="f">Голос<select data-set="tts">${opt('system', st.tts || 'system', 'Голос устройства (бесплатно, без интернета)')}${opt('gemini', st.tts, 'Gemini — самый естественный (нужен ключ, есть лимит)')}</select></label>
         ${st.tts === 'gemini' ? '' : `
@@ -1632,6 +1662,7 @@ async function settingChanged(el) {
   if (el.type !== 'password' && el.type !== 'text') toast('Сохранено');
 }
 let setT = 0;
+document.addEventListener('change', (e) => { const sp = e.target.closest && e.target.closest('input[data-showpw]'); if (sp) { const f = document.getElementById(sp.dataset.showpw); if (f) f.type = sp.checked ? 'text' : 'password'; } });
 document.addEventListener('change', (e) => { const el = e.target.closest && e.target.closest('[data-set]'); if (el) settingChanged(el); });
 document.addEventListener('input', (e) => { const el = e.target.closest && e.target.closest('input[data-set]'); if (el && (el.type === 'text' || el.type === 'password')) { clearTimeout(setT); setT = setTimeout(() => settingChanged(el), 600); } });
 
@@ -1671,6 +1702,9 @@ document.addEventListener('click', async (e) => {
   const a = el.dataset.act, R = S.reader, G = S.game;
   if (a === 'modal-bg') { if (e.target === el) closeModal(); return; }
   if (a === 'modal-close') return closeModal();
+  if (a === 'gemini-help') return geminiHelp();
+  if (a === 'motion-set') { S.settings.motion = el.dataset.v; motion.setMode(el.dataset.v); await saveSettings(); return renderSettings(); }
+  if (a === 'motion-perm') { await motion.askPermission(); return renderSettings(); }
   if (a === 'nav') return go(el.dataset.v);
   if (a === 'pick') return document.getElementById(el.dataset.input).click();
   if (a === 'import-go') return importGo();
@@ -1822,13 +1856,14 @@ document.addEventListener('keydown', (e) => {
 function renderAuth() {
   const m = S.authMode || 'in';
   $app.innerHTML = `<div class="screen"><div class="scroll"><div class="wrap auth">
-    <img src="./icons/icon-192.png" alt="" width="72" height="72" class="auth-logo">
-    <h1>Lernhelfer</h1>
+    <svg class="auth-logo" viewBox="0 0 400 600" aria-hidden="true"><use href="#helper"/></svg>
+    <h1>Booky</h1>
     <div class="muted" style="text-align:center">Войдите, чтобы слова, наборы и документы были одинаковыми на всех ваших устройствах.</div>
     <div class="seg" role="tablist"><button data-act="auth-tab" data-m="in" ${m === 'in' ? 'aria-selected="true"' : ''}>Вход</button><button data-act="auth-tab" data-m="up" ${m === 'up' ? 'aria-selected="true"' : ''}>Новый аккаунт</button></div>
     <form id="auForm" class="auth-form" onsubmit="return false">
       <label class="f">Почта<input type="email" id="auEmail" autocomplete="email" inputmode="email" value="${esc(S.authEmail || '')}" required></label>
       <label class="f">Пароль${m === 'up' ? ' (минимум 6 символов)' : ''}<input type="password" id="auPw" autocomplete="${m === 'up' ? 'new-password' : 'current-password'}" required></label>
+      <label class="pw-show"><input type="checkbox" data-showpw="auPw"><span>Показать пароль</span></label>
       <div id="auMsg" class="auth-msg" role="status"></div>
       <button class="btn" data-act="auth-go" type="submit">${m === 'up' ? 'Создать аккаунт' : 'Войти'}</button>
       ${m === 'in' ? '<button class="linkbtn" data-act="auth-forgot" type="button">Забыли пароль?</button>' : ''}
@@ -1873,7 +1908,7 @@ async function onPulled(changed) {
   if (['library', 'study', 'words'].includes(S.view) && !$modal.innerHTML) render();
 }
 function onRecovery() {
-  openModal(`<h3>Новый пароль</h3><label class="f">Придумайте новый пароль<input type="password" id="npw" autocomplete="new-password"></label><div id="npwMsg" class="auth-msg"></div><button class="btn" data-act="newpw-save" style="width:100%;margin-top:12px">Сохранить</button>`, 'center');
+  openModal(`<h3>Новый пароль</h3><label class="f">Придумайте новый пароль<input type="password" id="npw" autocomplete="new-password"></label><label class="pw-show"><input type="checkbox" data-showpw="npw"><span>Показать пароль</span></label><div id="npwMsg" class="auth-msg"></div><button class="btn" data-act="newpw-save" style="width:100%;margin-top:12px">Сохранить</button>`, 'center');
 }
 
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') stopSpeak(); });
@@ -1886,6 +1921,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   if (user) await loadAll();
   else if (!(await db.kvGet('guest'))) S.view = 'auth';
   setLang(uiLang()); startObserver();
+  motion.init(S.settings.motion);
   if (location.hash === '#study' && S.view !== 'auth') { S.view = 'study'; history.replaceState(null, '', location.pathname); }
   notify.isOn().then((on) => { S._notifyOn = on; if (on) notify.refresh(nTimes()); }).catch(() => {});
   render();

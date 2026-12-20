@@ -99,7 +99,44 @@ export async function openPdf(file) {
   };
 }
 
+// поворот картинки на 90/180/270 градусов
+function rotated(c, deg) {
+  const r = document.createElement('canvas');
+  const sw = deg === 90 || deg === 270;
+  r.width = sw ? c.height : c.width; r.height = sw ? c.width : c.height;
+  const x = r.getContext('2d', { willReadFrequently: true });
+  x.translate(r.width / 2, r.height / 2); x.rotate(deg * Math.PI / 180); x.drawImage(c, -c.width / 2, -c.height / 2);
+  return r;
+}
+// пробное распознавание на уменьшенной копии: сколько «настоящих» слов нашлось
+async function orientScore(c, lang) {
+  const k = Math.min(1, 1000 / Math.max(c.width, c.height));
+  const s = document.createElement('canvas'); s.width = Math.round(c.width * k); s.height = Math.round(c.height * k);
+  s.getContext('2d').drawImage(c, 0, 0, s.width, s.height);
+  const w = await getWorker(null, lang);
+  const { data } = await w.recognize(s, {}, { blocks: true });
+  let n = 0;
+  for (const b of data.blocks || []) for (const p of b.paragraphs) for (const l of p.lines) for (const wd of l.words) if (wd.confidence > 60 && /[A-Za-zÄÖÜäöüß]{3,}/.test(wd.text)) n++;
+  return n;
+}
+// если фото снято боком или вверх ногами — поворачиваем так, чтобы текст читался
+export async function fixOrientation(canvas, lang = 'de') {
+  try {
+    const base = await orientScore(canvas, lang);
+    if (base >= 25) return canvas;
+    let best = { deg: 0, n: base };
+    const tries = canvas.width > canvas.height ? [90, 270, 180] : [270, 90, 180];
+    for (const deg of tries) {
+      const n = await orientScore(rotated(canvas, deg), lang);
+      if (n > best.n) best = { deg, n };
+      if (n >= 25) break;
+    }
+    return best.deg && best.n >= Math.max(8, base * 1.5) ? rotated(canvas, best.deg) : canvas;
+  } catch (e) { console.warn('orient', e); return canvas; }
+}
+
 export async function analyzeCanvas(canvas, onProgress, lang = 'de') {
+  if (!canvas._lines) canvas = await fixOrientation(canvas, lang);
   const W = canvas.width, H = canvas.height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const img = ctx.getImageData(0, 0, W, H).data;

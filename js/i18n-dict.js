@@ -2089,5 +2089,115 @@ export const DICT = {
 "* · онлайн",
 "* · online",
 "* · online"
+],
+"Показать пароль": [
+"Показати пароль",
+"Show password",
+"Passwort anzeigen"
+],
+"ⓘ Как получить ключ: пошаговая инструкция": [
+"ⓘ Як отримати ключ: покрокова інструкція",
+"ⓘ How to get a key: step by step",
+"ⓘ So bekommst du einen Schlüssel: Schritt für Schritt"
+],
+"Как получить ключ Gemini": [
+"Як отримати ключ Gemini",
+"How to get a Gemini key",
+"So bekommst du einen Gemini-Schlüssel"
+],
+"Ключ бесплатный и нужен для «Объяснить проще», перевода по контексту, разговора и голоса Gemini.": [
+"Ключ безкоштовний і потрібен для «Пояснити простіше», перекладу за контекстом, розмови та голосу Gemini.",
+"The key is free and is needed for “Explain simply”, context translation, conversation and the Gemini voice.",
+"Der Schlüssel ist kostenlos und wird für „Einfacher erklären“, Kontextübersetzung, Gespräch und die Gemini-Stimme gebraucht."
+],
+"Открыть Google AI Studio ↗": [
+"Відкрити Google AI Studio ↗",
+"Open Google AI Studio ↗",
+"Google AI Studio öffnen ↗"
+],
+"Нажмите кнопку выше (откроется страница aistudio.google.com/apikey).": [
+"Натисніть кнопку вище (відкриється сторінка aistudio.google.com/apikey).",
+"Tap the button above (the page aistudio.google.com/apikey opens).",
+"Tippe auf den Button oben (die Seite aistudio.google.com/apikey öffnet sich)."
+],
+"Войдите своим Google-аккаунтом и примите условия, если их покажут.": [
+"Увійдіть своїм Google-акаунтом і прийміть умови, якщо їх покажуть.",
+"Sign in with your Google account and accept the terms if shown.",
+"Melde dich mit deinem Google-Konto an und akzeptiere die Bedingungen, falls sie erscheinen."
+],
+"Нажмите «Create API key» («Создать ключ API»). Если спросят проект, выберите любой или создайте новый.": [
+"Натисніть «Create API key» («Створити ключ API»). Якщо запитають проєкт, виберіть будь-який або створіть новий.",
+"Click “Create API key”. If asked for a project, pick any or create a new one.",
+"Klicke auf „Create API key“. Wenn nach einem Projekt gefragt wird, wähle ein beliebiges oder erstelle ein neues."
+],
+"Скопируйте появившийся ключ: он длинный и обычно начинается с «AIza».": [
+"Скопіюйте ключ, що з’явився: він довгий і зазвичай починається з «AIza».",
+"Copy the key that appears: it is long and usually starts with “AIza”.",
+"Kopiere den angezeigten Schlüssel: Er ist lang und beginnt meist mit „AIza“."
+],
+"Вернитесь сюда, вставьте ключ в поле «Ключ Gemini API». Сохранение происходит само.": [
+"Поверніться сюди й вставте ключ у поле «Ключ Gemini API». Збереження відбувається саме.",
+"Come back here and paste the key into “Gemini API key”. It saves automatically.",
+"Komm hierher zurück und füge den Schlüssel im Feld „Gemini-API-Schlüssel“ ein. Es wird automatisch gespeichert."
+],
+"Никому не показывайте ключ и не публикуйте его. Если ключ попал в чужие руки, удалите его на той же странице и создайте новый.": [
+"Нікому не показуйте ключ і не публікуйте його. Якщо ключ потрапив до чужих рук, видаліть його на тій самій сторінці й створіть новий.",
+"Do not show or publish the key. If it falls into the wrong hands, delete it on the same page and create a new one.",
+"Zeige den Schlüssel niemandem und veröffentliche ihn nicht. Falls er in falsche Hände gerät, lösche ihn auf derselben Seite und erstelle einen neuen."
+],
+"Понятно": [
+"Зрозуміло",
+"Got it",
+"Verstanden"
+],
+"Анимация фона": [
+"Анімація фону",
+"Background animation",
+"Hintergrundanimation"
+],
+"Полная": [
+"Повна",
+"Full",
+"Voll"
+],
+"Эконом": [
+"Економ",
+"Eco",
+"Sparmodus"
+],
+"Выкл": [
+"Вимк",
+"Off",
+"Aus"
+],
+"«Эконом» — меньше пятен и кадров, экономит заряд. «Выкл» — спокойный неподвижный фон.": [
+"«Економ» — менше плям і кадрів, заощаджує заряд. «Вимк» — спокійний нерухомий фон.",
+"“Eco” uses fewer blobs and frames and saves battery. “Off” is a calm static background.",
+"„Sparmodus“ nutzt weniger Flecken und Bilder und spart Akku. „Aus“ ist ein ruhiger statischer Hintergrund."
+],
+"Включить движение телефона": [
+"Увімкнути рух телефона",
+"Enable phone motion",
+"Telefonbewegung aktivieren"
+],
+"Встряхните телефон — фон ускорится. На iPhone нужно разрешение.": [
+"Струсніть телефон — фон прискориться. На iPhone потрібен дозвіл.",
+"Shake the phone and the background speeds up. iPhone needs permission.",
+"Schüttle das Handy – der Hintergrund wird schneller. Auf dem iPhone ist eine Erlaubnis nötig."
+],
+"Датчиков движения на этом устройстве нет — фон реагирует на нажатия и переходы.": [
+"Датчиків руху на цьому пристрої немає — фон реагує на натискання й переходи.",
+"No motion sensors on this device. The background reacts to taps and screen changes.",
+"Dieses Gerät hat keine Bewegungssensoren. Der Hintergrund reagiert auf Tipps und Seitenwechsel."
+],
+"Встряхните телефон или резко качните влево-вправо — фон ускорится. Нажатия и переходы между экранами тоже его ускоряют.": [
+"Струсніть телефон або різко похитайте вліво-вправо — фон прискориться. Натискання й переходи між екранами теж його прискорюють.",
+"Shake the phone or jerk it left-right and the background speeds up. Taps and screen changes speed it up too.",
+"Schüttle das Handy oder ruck es links-rechts – der Hintergrund wird schneller. Tipps und Seitenwechsel beschleunigen ihn auch."
+],
+"Booky загружается…": [
+"Booky завантажується…",
+"Booky is loading…",
+"Booky lädt …"
 ]
 };
