@@ -155,6 +155,11 @@ function sets() {
 const setName = (s) => s.topic + ' ' + s.n;
 const dueCount = (cards) => cards.filter((c) => isDue(c)).length;
 
+// высота шапки нужна CSS: контент заходит под неё и размывается
+function fitHead() { const h = $app.querySelector('.screen > .head'); $app.style.setProperty('--hd-h', (h ? h.offsetHeight : 0) + 'px'); }
+new MutationObserver(() => requestAnimationFrame(fitHead)).observe($app, { childList: true });
+addEventListener('resize', fitHead);
+
 // ---------- навигация ----------
 function go(view, params = {}, dir = 0) {
   closeModal();
@@ -179,7 +184,8 @@ function render() {
   else if (S.view === 'settings') renderSettings();
   else if (S.view === 'auth') renderAuth();
 }
-const nav = (cur) => `<div class="dock"><nav class="nav">
+const EDGE = (c) => `<div class="edge ${c}" aria-hidden="true"><i></i><i></i><i></i></div>`;
+const nav = (cur) => `${EDGE('top')}${EDGE('bot')}<div class="dock"><nav class="nav">
   <button data-act="nav" data-v="home" aria-label="Главная" ${cur === 'home' ? 'aria-current="page"' : ''}>${I.navHome}</button>
   <button data-act="nav" data-v="library" aria-label="Библиотека" ${cur === 'library' ? 'aria-current="page"' : ''}>${I.navLib}</button>
   <button data-act="nav" data-v="study" aria-label="Учёба" ${cur === 'study' ? 'aria-current="page"' : ''}>${I.navStudy}</button>
@@ -233,9 +239,9 @@ function renderHome() {
     : due ? `${words(due)} ждут повторения. Потренируемся?` : rec ? 'Повторять сегодня нечего. Можно выучить новые слова.' : 'Всё выучено! Добавь новый документ, и будет что учить.';
   const sk = streak();
   $app.innerHTML = `<div class="screen">
-    <div class="scroll"><div class="wrap" style="gap:16px;padding-top:calc(var(--safe-t) + 22px)">
-      <div class="headrow" style="align-items:flex-start"><div style="flex:1"><h1 style="margin:0;font-size:30px;letter-spacing:-.02em">${hello}</h1><div class="sub" style="color:var(--muted)">${learnL() === 'en' ? 'Сегодня учим английский' : 'Сегодня учим немецкий'}</div></div>
-        <div class="chip-big" title="Дней подряд">🔥 ${sk}</div><button class="icon-btn" data-act="nav" data-v="settings" aria-label="Настройки">${I.gear}</button></div>
+    <div class="head"><div class="wrap" style="gap:0"><div class="headrow" style="align-items:flex-start"><div style="flex:1"><h1 style="margin:0;font-size:30px;letter-spacing:-.02em">${hello}</h1><div style="margin-top:5px;font-size:12.5px;color:#2A2745">${learnL() === 'en' ? 'Сегодня учим английский' : 'Сегодня учим немецкий'}</div></div>
+        <div class="chip-big" title="Дней подряд">🔥 ${sk}</div><button class="icon-btn" data-act="nav" data-v="settings" aria-label="Настройки">${I.gear}</button></div></div></div>
+    <div class="scroll"><div class="wrap" style="gap:16px">
       <div class="helper">
         <svg viewBox="0 0 400 600" aria-hidden="true"><use href="#helper"/></svg>
         <div class="bubble"><span>${bubble}</span>${due ? '<div class="row"><button class="btn" data-act="home-review">Да</button><button class="btn ghost" data-act="nav" data-v="library">Потом</button></div>' : ''}</div>
@@ -1381,7 +1387,7 @@ function stopAutoplay() { autoStop = true; if ('speechSynthesis' in window) spee
 // ============ РАЗГОВОР ============
 // Рассказываешь вслух → Gemini расшифровывает, исправляет и объясняет → пробуешь ещё раз → карточки из ошибок
 const TALK_TOPICS = ['Мой день', 'Работа и учёба', 'Выходные', 'Планы на будущее', 'Любимая еда', 'Путешествие'];
-const BUILD = 'v20.2'; // метка версии: видно, что открыта свежая сборка
+const BUILD = 'v20.3'; // метка версии: видно, что открыта свежая сборка
 const TALK_MAX = 180; // секунд записи
 let talkTimer = 0;
 function fmtSec(t) { t = Math.max(0, Math.floor(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
