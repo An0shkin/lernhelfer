@@ -2214,5 +2214,90 @@ export const DICT = {
 "EPUB, FB2, TXT або PDF з текстом",
 "EPUB, FB2, TXT or PDF with text",
 "EPUB, FB2, TXT oder PDF mit Text"
+],
+"Доброй ночи!": [
+"Доброї ночі!",
+"Good night!",
+"Gute Nacht!"
+],
+"Доброе утро!": [
+"Доброго ранку!",
+"Good morning!",
+"Guten Morgen!"
+],
+"Добрый день!": [
+"Добрий день!",
+"Good afternoon!",
+"Guten Tag!"
+],
+"Добрый вечер!": [
+"Добрий вечір!",
+"Good evening!",
+"Guten Abend!"
+],
+"Сегодня учим немецкий": [
+"Сьогодні вчимо німецьку",
+"Today we learn German",
+"Heute lernen wir Deutsch"
+],
+"Сегодня учим английский": [
+"Сьогодні вчимо англійську",
+"Today we learn English",
+"Heute lernen wir Englisch"
+],
+"Пока здесь пусто. Добавь первую страницу или книгу кнопкой «+», и начнём.": [
+"Поки тут порожньо. Додай першу сторінку або книгу кнопкою «+», і почнемо.",
+"It's empty here. Add your first page or book with “+” and we'll start.",
+"Hier ist noch nichts. Füge mit „+“ die erste Seite oder ein Buch hinzu, dann geht's los."
+],
+"Повторять сегодня нечего. Можно выучить новые слова.": [
+"Повторювати сьогодні нічого. Можна вивчити нові слова.",
+"Nothing to review today. You can learn new words.",
+"Heute gibt es nichts zu wiederholen. Du kannst neue Wörter lernen."
+],
+"Всё выучено! Добавь новый документ, и будет что учить.": [
+"Усе вивчено! Додай новий документ, і буде що вчити.",
+"Everything is learned! Add a new document and there will be more to learn.",
+"Alles gelernt! Füge ein neues Dokument hinzu, dann gibt es wieder Neues."
+],
+"Да": [
+"Так",
+"Yes",
+"Ja"
+],
+"Потом": [
+"Потім",
+"Later",
+"Später"
+],
+"Выучено слов": [
+"Вивчено слів",
+"Words learned",
+"Gelernte Wörter"
+],
+"Выучено = повторяется реже раза в неделю": [
+"Вивчено = повторюється рідше ніж раз на тиждень",
+"Learned = reviewed less than once a week",
+"Gelernt = wird seltener als einmal pro Woche wiederholt"
+],
+"к повторению": [
+"до повторення",
+"to review",
+"zu wiederholen"
+],
+"дней подряд": [
+"днів поспіль",
+"days in a row",
+"Tage in Folge"
+],
+"Рекомендуем сегодня": [
+"Рекомендуємо сьогодні",
+"Recommended today",
+"Heute empfohlen"
+],
+"Главная": [
+"Головна",
+"Home",
+"Start"
 ]
 };

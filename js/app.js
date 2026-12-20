@@ -17,7 +17,7 @@ const $modal = document.getElementById('modal');
 const $toast = document.getElementById('toast');
 
 const S = {
-  view: 'library', docs: [], cards: [],
+  view: 'home', docs: [], cards: [],
   settings: { dir: 'de', geminiKey: '', model: 'gemini-flash-lite-latest', setSize: 150, tts: 'system', ttsModel: 'gemini-2.5-flash-preview-tts', voiceDe: '', voiceRu: '' },
   processing: {}, reader: null, game: null, wordsQuery: '',
   talk: { phase: 'idle', topic: '', attempts: [], saved: [], chat: [], chatPhase: 'idle', q: '', chatErr: '' }
@@ -47,8 +47,9 @@ const I = {
   bulb: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z"/></svg>',
   gear: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   dots: '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
-  navLib: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4z"/><path d="M20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z"/></svg>',
-  navStudy: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v12"/></svg>',
+  navLib: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6c-2-1.5-5-2-9-2v14c4 0 7 .5 9 2 2-1.5 5-2 9-2V4c-4 0-7 .5-9 2zM12 6v14"/></svg>',
+  navHome: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></svg>',
+  navStudy: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4L2 9l10 5 10-5-10-5zM6 11.5V16c3 2.5 9 2.5 12 0v-4.5"/></svg>',
   phones: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="5" height="7" rx="2"/><rect x="16" y="14" width="5" height="7" rx="2"/></svg>',
   play: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>',
   pause: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>',
@@ -168,7 +169,8 @@ function go(view, params = {}, dir = 0) {
   if (dir && sc && sc.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) sc.animate([{ opacity: 0, transform: `translateX(${dir * 36}px)` }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' });
 }
 function render() {
-  if (S.view === 'library') renderLibrary();
+  if (S.view === 'home') renderHome();
+  else if (S.view === 'library') renderLibrary();
   else if (S.view === 'reader') renderReader();
   else if (S.view === 'study') renderStudy();
   else if (S.view === 'words') renderWords();
@@ -178,12 +180,13 @@ function render() {
   else if (S.view === 'auth') renderAuth();
 }
 const nav = (cur) => `<div class="dock"><nav class="nav">
+  <button data-act="nav" data-v="home" aria-label="Главная" ${cur === 'home' ? 'aria-current="page"' : ''}>${I.navHome}</button>
   <button data-act="nav" data-v="library" aria-label="Библиотека" ${cur === 'library' ? 'aria-current="page"' : ''}>${I.navLib}</button>
   <button data-act="nav" data-v="study" aria-label="Учёба" ${cur === 'study' ? 'aria-current="page"' : ''}>${I.navStudy}</button>
   <button data-act="nav" data-v="talk" aria-label="Разговор" ${cur === 'talk' ? 'aria-current="page"' : ''}>${I.navTalk}</button>
 </nav><button class="fab" data-act="add-menu" aria-label="Добавить"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>`;
 // свайп между вкладками
-const TABS = ['library', 'study', 'talk'];
+const TABS = ['home', 'library', 'study', 'talk'];
 (() => {
   let sx = 0, sy = 0, st = 0, ok = false;
   document.addEventListener('touchstart', (e) => {
@@ -205,6 +208,51 @@ function openModal(html, cls = '') {
   $modal.innerHTML = `<div class="overlay ${cls}" data-act="modal-bg"><div class="sheet" role="dialog" aria-modal="true"><button class="sheet-x" data-act="modal-close" aria-label="Закрыть">×</button>${cls.includes('center') ? '' : '<div class="grab"></div>'}${html}</div></div>`;
 }
 function closeModal() { if ($modal.innerHTML) stopSpeak(); $modal.innerHTML = ''; }
+
+// ============ ГЛАВНАЯ ============
+const dayKey = (d = new Date()) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+function markStudyDay() {
+  const k = dayKey(), days = Array.isArray(S.settings.studyDays) ? S.settings.studyDays : [];
+  if (days.includes(k)) return;
+  S.settings.studyDays = [...days, k].slice(-120); saveSettings();
+}
+function streak() {
+  const days = new Set(Array.isArray(S.settings.studyDays) ? S.settings.studyDays : []);
+  const d = new Date(); if (!days.has(dayKey(d))) d.setDate(d.getDate() - 1); // сегодня ещё можно успеть
+  let n = 0; while (days.has(dayKey(d))) { n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+function renderHome() {
+  const cards = S.cards, total = cards.length, learned = cards.filter(isLearned).length, due = dueCount(cards);
+  const p = total ? Math.round(learned / total * 100) : 0, C = 276.46, h = new Date().getHours();
+  const hello = h < 5 ? 'Доброй ночи!' : h < 12 ? 'Доброе утро!' : h < 18 ? 'Добрый день!' : 'Добрый вечер!';
+  const ss = sets().map((s) => ({ s, due: dueCount(s.cards), nNew: s.cards.filter(isNew).length })).filter((x) => x.due || x.nNew);
+  ss.sort((x, y) => y.due - x.due || y.nNew - x.nNew);
+  const rec = ss[0];
+  const bubble = !total ? 'Пока здесь пусто. Добавь первую страницу или книгу кнопкой «+», и начнём.'
+    : due ? `${words(due)} ждут повторения. Потренируемся?` : rec ? 'Повторять сегодня нечего. Можно выучить новые слова.' : 'Всё выучено! Добавь новый документ, и будет что учить.';
+  const sk = streak();
+  $app.innerHTML = `<div class="screen">
+    <div class="scroll"><div class="wrap" style="gap:16px;padding-top:calc(var(--safe-t) + 22px)">
+      <div class="headrow" style="align-items:flex-start"><div style="flex:1"><h1 style="margin:0;font-size:30px;letter-spacing:-.02em">${hello}</h1><div class="sub" style="color:var(--muted)">${learnL() === 'en' ? 'Сегодня учим английский' : 'Сегодня учим немецкий'}</div></div>
+        <div class="chip-big" title="Дней подряд">🔥 ${sk}</div><button class="icon-btn" data-act="nav" data-v="settings" aria-label="Настройки">${I.gear}</button></div>
+      <div class="helper">
+        <svg viewBox="0 0 400 600" aria-hidden="true"><use href="#helper"/></svg>
+        <div class="bubble"><span>${bubble}</span>${due ? '<div class="row"><button class="btn" data-act="home-review">Да</button><button class="btn ghost" data-act="nav" data-v="library">Потом</button></div>' : ''}</div>
+      </div>
+      <div class="section glass-card level">
+        <div class="ring-lg"><svg viewBox="0 0 104 104"><circle cx="52" cy="52" r="44" fill="none" stroke="#fff" stroke-width="12"/><circle cx="52" cy="52" r="44" fill="none" stroke="#6B4FD8" stroke-width="12" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${(C * (1 - p / 100)).toFixed(1)}"/></svg><b>${p}%</b></div>
+        <div><div class="lab">Выучено слов</div><div class="big">${learned} из ${total}</div><div class="lab">Выучено = повторяется реже раза в неделю</div></div>
+      </div>
+      <div class="stats">
+        <div class="section glass-card"><b>${due}</b><span>к повторению</span></div>
+        <div class="section glass-card"><b>${sk}</b><span>дней подряд</span></div>
+        <div class="section glass-card"><b>${S.docs.length}</b><span>документов</span></div>
+      </div>
+      ${rec ? `<div class="section glass-card"><div class="cap">Рекомендуем сегодня</div><div class="h2">${esc(setName(rec.s))}</div><div class="lab">${rec.due ? words(rec.due) + ' к повторению' : ''}${rec.due && rec.nNew ? ' · ' : ''}${rec.nNew ? words(rec.nNew) + ' новых' : ''}</div>
+        <div style="margin-top:14px"><button class="btn" data-act="set" data-k="${esc(rec.s.key)}">Начать</button></div></div>` : ''}
+    </div></div>${nav('home')}</div>`;
+}
 
 // ============ БИБЛИОТЕКА ============
 // порядок: свои номера после перетаскивания, новые документы — сверху
@@ -1220,6 +1268,7 @@ function play(mode, key, cardsOverride) {
 
 async function applyGrade(card, g) {
   card.srs = grade(card.srs, g);
+  markStudyDay();
   await db.put('cards', card);
 }
 
@@ -1332,7 +1381,7 @@ function stopAutoplay() { autoStop = true; if ('speechSynthesis' in window) spee
 // ============ РАЗГОВОР ============
 // Рассказываешь вслух → Gemini расшифровывает, исправляет и объясняет → пробуешь ещё раз → карточки из ошибок
 const TALK_TOPICS = ['Мой день', 'Работа и учёба', 'Выходные', 'Планы на будущее', 'Любимая еда', 'Путешествие'];
-const BUILD = 'v20.1'; // метка версии: видно, что открыта свежая сборка
+const BUILD = 'v20.2'; // метка версии: видно, что открыта свежая сборка
 const TALK_MAX = 180; // секунд записи
 let talkTimer = 0;
 function fmtSec(t) { t = Math.max(0, Math.floor(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
@@ -1627,7 +1676,7 @@ const sec = (title, body, id) => `<section class="section st-sec"${id ? ` id="${
 function renderSettings() {
   const st = S.settings, L = learnL(), N = nativeL();
 
-  $app.innerHTML = `<div class="screen"><div class="rhead"><button class="icon-btn" data-act="nav" data-v="library" aria-label="Назад">${I.back}</button><div class="title">Настройки</div></div>
+  $app.innerHTML = `<div class="screen"><div class="rhead"><button class="icon-btn" data-act="nav" data-v="home" aria-label="Назад">${I.back}</button><div class="title">Настройки</div></div>
     <div class="scroll"><div class="wrap">
       <div class="muted" style="text-align:center;margin:-4px 0 2px">Изменения сохраняются сразу</div>
       ${sec('Язык', `
@@ -1720,6 +1769,7 @@ document.addEventListener('click', async (e) => {
   if (a === 'modal-bg') { if (e.target === el) closeModal(); return; }
   if (a === 'modal-close') return closeModal();
   if (a === 'gemini-help') return geminiHelp();
+  if (a === 'home-review') { const x = sets().map((s) => ({ s, d: dueCount(s.cards) })).sort((p, q) => q.d - p.d)[0]; return x && x.d ? play('review', x.s.key) : go('study'); }
   if (a === 'add-menu') return openModal(`<h3>Добавить</h3>
     <button class="menu-item" data-act="add-pick" data-input="fileCamera">${I.cam}<span><span class="t">Сфотографировать страницу</span><br><span class="s">Откроется камера</span></span></button>
     <button class="menu-item" data-act="add-pick" data-input="fileAny">${I.img}<span><span class="t">Фото или PDF</span><br><span class="s">Из галереи или файлов</span></span></button>
@@ -1836,7 +1886,7 @@ document.addEventListener('click', async (e) => {
     try { await resetPassword(email); authMsg('Письмо отправлено. Откройте ссылку из письма на этом устройстве.', true); } catch (err) { authMsg(err.message); }
     return;
   }
-  if (a === 'auth-guest') { await db.kvSet('guest', true, true); return go('library'); }
+  if (a === 'auth-guest') { await db.kvSet('guest', true, true); return go('home'); }
   if (a === 'newpw-save') {
     const pw = document.getElementById('npw').value;
     try { await setNewPassword(pw); closeModal(); toast('Новый пароль сохранён'); } catch (err) { document.getElementById('npwMsg').textContent = err.message; }
@@ -1908,7 +1958,7 @@ async function authSubmit() {
     await db.kvDel('guest');
     await loadAll();
     toast('Вы вошли. Синхронизация…');
-    go('library');
+    go('home');
   } catch (err) { btn.disabled = false; authMsg(err.message); }
 }
 function syncText() {
