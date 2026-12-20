@@ -2199,5 +2199,20 @@ export const DICT = {
 "Booky завантажується…",
 "Booky is loading…",
 "Booky lädt …"
+],
+"Откроется камера": [
+"Відкриється камера",
+"Opens the camera",
+"Die Kamera öffnet sich"
+],
+"Из галереи или файлов": [
+"З галереї або файлів",
+"From gallery or files",
+"Aus Galerie oder Dateien"
+],
+"EPUB, FB2, TXT или PDF с текстом": [
+"EPUB, FB2, TXT або PDF з текстом",
+"EPUB, FB2, TXT or PDF with text",
+"EPUB, FB2, TXT oder PDF mit Text"
 ]
 };

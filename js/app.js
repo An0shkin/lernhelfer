@@ -155,7 +155,7 @@ const setName = (s) => s.topic + ' ' + s.n;
 const dueCount = (cards) => cards.filter((c) => isDue(c)).length;
 
 // ---------- навигация ----------
-function go(view, params = {}) {
+function go(view, params = {}, dir = 0) {
   closeModal();
   if (S.view === 'reader' && view !== 'reader') leaveReader();
   if (S.view === 'game' && view !== 'game') stopAutoplay();
@@ -164,6 +164,8 @@ function go(view, params = {}) {
   Object.assign(S, params);
   render();
   motion.kick(10);
+  const sc = $app.firstElementChild;
+  if (dir && sc && sc.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) sc.animate([{ opacity: 0, transform: `translateX(${dir * 36}px)` }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' });
 }
 function render() {
   if (S.view === 'library') renderLibrary();
@@ -175,11 +177,28 @@ function render() {
   else if (S.view === 'settings') renderSettings();
   else if (S.view === 'auth') renderAuth();
 }
-const nav = (cur) => `<nav class="nav">
-  <button data-act="nav" data-v="library" ${cur === 'library' ? 'aria-current="page"' : ''}>${I.navLib}Библиотека</button>
-  <button data-act="nav" data-v="study" ${cur === 'study' ? 'aria-current="page"' : ''}>${I.navStudy}Учёба</button>
-  <button data-act="nav" data-v="talk" ${cur === 'talk' ? 'aria-current="page"' : ''}>${I.navTalk}Разговор</button>
-</nav>`;
+const nav = (cur) => `<div class="dock"><nav class="nav">
+  <button data-act="nav" data-v="library" aria-label="Библиотека" ${cur === 'library' ? 'aria-current="page"' : ''}>${I.navLib}</button>
+  <button data-act="nav" data-v="study" aria-label="Учёба" ${cur === 'study' ? 'aria-current="page"' : ''}>${I.navStudy}</button>
+  <button data-act="nav" data-v="talk" aria-label="Разговор" ${cur === 'talk' ? 'aria-current="page"' : ''}>${I.navTalk}</button>
+</nav><button class="fab" data-act="add-menu" aria-label="Добавить"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>`;
+// свайп между вкладками
+const TABS = ['library', 'study', 'talk'];
+(() => {
+  let sx = 0, sy = 0, st = 0, ok = false;
+  document.addEventListener('touchstart', (e) => {
+    const t = e.touches[0]; sx = t.clientX; sy = t.clientY; st = Date.now();
+    ok = e.touches.length === 1 && TABS.includes(S.view) && !$modal.innerHTML && !(e.target.closest && e.target.closest('input,select,textarea,[data-nodrag]'));
+  }, { passive: true });
+  document.addEventListener('touchend', (e) => {
+    if (!ok || (S._dragEnd && Date.now() - S._dragEnd < 600)) return; ok = false;
+    const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
+    if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.8 || Date.now() - st > 700) return;
+    const i = TABS.indexOf(S.view) + (dx < 0 ? 1 : -1);
+    if (i < 0 || i >= TABS.length) return;
+    S._swiped = Date.now(); go(TABS[i], {}, dx < 0 ? 1 : -1);
+  }, { passive: true });
+})();
 
 // ---------- модальные окна ----------
 function openModal(html, cls = '') {
@@ -325,8 +344,6 @@ function renderLibrary() {
   $app.innerHTML = `<div class="screen">
     <div class="head"><div class="wrap" style="gap:0">
       <div class="headrow"><div style="flex:1"><div class="sub">Booky · <span translate="no">${BUILD}</span></div><h1>Библиотека</h1></div><button class="icon-btn" data-act="nav" data-v="settings" aria-label="Настройки">${I.gear}</button></div>
-      <button class="btn" data-act="pick" data-input="fileCamera" style="width:100%;margin-top:12px">${I.cam}Сфотографировать страницу</button>
-      <div class="row2" style="margin-top:10px"><button class="btn ghost small" data-act="pick" data-input="fileAny">${I.img}Фото или PDF</button><button class="btn ghost small" data-act="pick" data-input="fileBook">${I.book}Книга</button></div>
     </div></div>
     <div class="scroll"><div class="wrap">${sections ? sections + '<div class="muted" style="text-align:center;padding:4px 0 12px">Зажмите документ и перетащите: выше/ниже — порядок, на другой документ — новая группа, на заголовок — в эту тему.</div>' : ''}${sections ? '' : `<div class="empty">Здесь будут твои учебные материалы.<br>Сфотографируй страницу, добавь скриншот, PDF или электронную книгу (EPUB, FB2, TXT) — и читай с переводом.</div>`}
       <section class="section"><button class="docrow" data-act="nav" data-v="words" style="border-top:0"><span class="tag">${I.navWords}</span><span style="flex:1;min-width:0"><span style="display:block;font-weight:600">Словарь</span><span class="muted">Все сохранённые слова и предложения: ${S.cards.length}</span></span>${I.chev}</button></section></div></div>
@@ -1315,7 +1332,7 @@ function stopAutoplay() { autoStop = true; if ('speechSynthesis' in window) spee
 // ============ РАЗГОВОР ============
 // Рассказываешь вслух → Gemini расшифровывает, исправляет и объясняет → пробуешь ещё раз → карточки из ошибок
 const TALK_TOPICS = ['Мой день', 'Работа и учёба', 'Выходные', 'Планы на будущее', 'Любимая еда', 'Путешествие'];
-const BUILD = 'v20.0'; // метка версии: видно, что открыта свежая сборка
+const BUILD = 'v20.1'; // метка версии: видно, что открыта свежая сборка
 const TALK_MAX = 180; // секунд записи
 let talkTimer = 0;
 function fmtSec(t) { t = Math.max(0, Math.floor(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
@@ -1703,6 +1720,11 @@ document.addEventListener('click', async (e) => {
   if (a === 'modal-bg') { if (e.target === el) closeModal(); return; }
   if (a === 'modal-close') return closeModal();
   if (a === 'gemini-help') return geminiHelp();
+  if (a === 'add-menu') return openModal(`<h3>Добавить</h3>
+    <button class="menu-item" data-act="add-pick" data-input="fileCamera">${I.cam}<span><span class="t">Сфотографировать страницу</span><br><span class="s">Откроется камера</span></span></button>
+    <button class="menu-item" data-act="add-pick" data-input="fileAny">${I.img}<span><span class="t">Фото или PDF</span><br><span class="s">Из галереи или файлов</span></span></button>
+    <button class="menu-item" data-act="add-pick" data-input="fileBook">${I.book}<span><span class="t">Книга</span><br><span class="s">EPUB, FB2, TXT или PDF с текстом</span></span></button>`);
+  if (a === 'add-pick') { const id = el.dataset.input; closeModal(); if (S.view !== 'library') go('library'); return document.getElementById(id).click(); }
   if (a === 'motion-set') { S.settings.motion = el.dataset.v; motion.setMode(el.dataset.v); await saveSettings(); return renderSettings(); }
   if (a === 'motion-perm') { await motion.askPermission(); return renderSettings(); }
   if (a === 'nav') return go(el.dataset.v);
